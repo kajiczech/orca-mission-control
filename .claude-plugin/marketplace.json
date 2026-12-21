@@ -1,0 +1,14 @@
+{
+  "name": "orca-mission-control",
+  "description": "Mission Control for Orca: one plugin that runs your flow of work with Claude Code agents.",
+  "owner": {
+    "name": "The Mission Control authors"
+  },
+  "plugins": [
+    {
+      "name": "orca-mission-control",
+      "source": "./",
+      "description": "Mission Control runs a developer's flow of work with Claude Code agents in Orca workspaces, with one local dashboard."
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""The mechanical duties of the dispatcher, as code (lib/autopilot.py). The watchdog runs them every tick.
+
+Usage:
+  bin/autopilot --dry [duty ...]     print what each duty would do; change nothing (default)
+  bin/autopilot --apply [duty ...]   act (only the watchdog does this normally)
+Duties include repair_phases, review_approved, pr_closed, label_and_queue, release, budget and usage_cap.
+Actions go to projects/<P>/events.jsonl; done facts to autopilot.json; one AUTOPILOT message to the dispatcher.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import autopilot  # noqa: E402
+
+
+def main():
+    names = [a for a in sys.argv[1:] if not a.startswith('--')]
+    unknown = [n for n in names if n not in autopilot.DUTIES]
+    if unknown:
+        sys.exit(f"unknown duty: {', '.join(unknown)}; duties: {', '.join(autopilot.DUTIES)}")
+    for line in autopilot.tick(apply='--apply' in sys.argv, only=names or None):
+        print(line)
+
+
+if __name__ == '__main__':
+    main()

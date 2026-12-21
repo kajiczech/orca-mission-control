@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 2,
+  "id": "mission-control",
+  "name": "Mission Control",
+  "version": "0.1.0",
+  "description": "Set up agent workflows in Orca. Track projects, answer agents, review changes and manage releases in one sidebar.",
+  "engines": {
+    "orca": ">=1.4.314"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "mission-control",
+        "title": "Mission Control",
+        "icon": "activity",
+        "entry": "orca/src/sidebar.ts",
+        "ui": "html"
+      }
+    ]
+  },
+  "main": "orca/src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ],
+  "license": "MIT",
+  "icon": "orca/icon.png",
+  "cover": { "path": "orca/cover.png", "alt": "Mission Control with two sample projects, a pending decision and the review stages for a shopping cart." },
+  "author": {
+    "name": "The Mission Control authors"
+  }
+}

@@ -1,0 +1,102 @@
+"""Direct feedback is item-scoped and does not imply a gate verdict."""
+import io
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lib import collect, config, needs, projects, workspaces
+from tests.test_phases import BASE, load_script
+
+
+class DirectUpdates(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(config, 'HOME', str(home)))
+        self.enterContext(mock.patch.object(config, 'PROJECTS', str(home / 'projects')))
+        self.enterContext(mock.patch.object(config, 'dry', return_value=False))
+        (home / 'config.toml').write_text(BASE)
+        (home / '.cache').mkdir()
+        folder = home / 'projects' / 'P'
+        folder.mkdir(parents=True)
+        (folder / 'WORKFLOW.md').write_text('---\nstatus: ACTIVE\n---\n')
+        self.board = folder / 'board.md'
+        self.board.write_text('| Item | Phase | Waiting for | Last event |\n|---|---|---|---|\n'
+                              '| cart | DESIGN | owner | old |\n\n## Log\n- old\n## Keep\n- keep\n')
+        self.path = folder / 'needs.jsonl'
+        projects.append_jsonl(self.path, {'item': 'cart', 'ask': 'Start?', 'id': 'ask:one'})
+        projects.append_jsonl(self.path, {'item': 'other', 'ask': 'Start?', 'id': 'ask:two'})
+
+    def update(self, *args):
+        with mock.patch.object(sys, 'argv', ['mc-update', 'P', 'cart', '--waiting', 'agent',
+                                             '--event', 'Owner requested another draft', *args]), \
+             mock.patch.object(sys, 'stderr', io.StringIO()):
+            load_script('mc-update').main()
+
+    def test_row_and_log_together(self):
+        self.update('--resolve', 'ask:one', '--phase', 'DESIGN')
+        board = projects.Board.load(self.board)
+        self.assertEqual(board.items[0]['Waiting for'], 'agent')
+        self.assertTrue(board.log()[-1].endswith('cart: Owner requested another draft'))
+        self.assertEqual(board.sections['Keep'], ['keep'])
+        self.assertEqual(needs.resolved_ids(projects.read_jsonl(self.path)), {'ask:one'})
+        self.assertFalse(self.path.with_name('gates.jsonl').exists())
+
+    def test_unknown_id_other_item_bad_row_and_dry_run_change_nothing(self):
+        before = self.board.read_text()
+        for args in [('--resolve', 'ask:guess'), ('--resolve', 'ask:two'), ('--waiting', 'bad|cell'),
+                     ('--phase', 'INVENTED')]:
+            with self.assertRaises(SystemExit):
+                self.update(*args)
+        with mock.patch.object(config, 'dry', return_value=True), self.assertRaises(SystemExit):
+            self.update()
+        self.assertEqual(self.board.read_text(), before)
+        self.assertFalse(needs.resolved_ids(projects.read_jsonl(self.path)))
+
+    def test_phase_observed_late_does_not_hide_step_or_independent_decisions(self):
+        rows = [{'id': 'trial', 'item': 'cart', 'ask': 'Try', 'for_phase': 'OWNER_TRY'},
+                {'id': 'value', 'item': 'cart', 'ask': 'Pick', 'independent': True}]
+        def shown(step):
+            return needs.ask_entries('P', rows, {'cart': '2026-01-02 12:00'}, {'cart': step})
+        entries = shown('OWNER_TRY')
+        self.assertEqual([e['ids'] for e in needs.merge(entries, set())], [['trial'], ['value']])
+        self.assertEqual([e['id'] for e in shown('BUILDING')], ['value'])
+        self.assertEqual([e['id'] for e in needs.merge(entries, {'trial'})], ['value'])
+
+    def test_same_id_on_another_board_stays_open(self):
+        rows = [('P', {'id': 'decision', 'ask': 'First'}), ('P', {'resolved': 'decision'}),
+                ('Q', {'id': 'decision', 'ask': 'Second'})]
+        data = {'projects': [dict(id=pid, name=pid, items=[], prs=[]) for pid in ('P', 'Q')]}
+        with mock.patch.object(collect, 'needs_rows', return_value=rows), \
+             mock.patch.object(collect, 'phase_changes', return_value={}):
+            self.assertEqual([e['text'] for e in collect.build_needs(data, [], [])], ['Second'])
+
+    def test_wrong_run_and_later_direct_reply_wake_once_without_copying_chat(self):
+        wait = load_script('wait-event')
+        item = {'Item': 'cart', '_path': '/x/cart', '_phase': {'phase': 'DESIGN'}}
+        worker = {'path': '/x/cart', 'title': 'cart: DESIGN'}
+        data = [{'id': 'P', 'items': [item], 'workers': []}, {'id': 'Q', 'items': [], 'workers': [worker]}]
+        session = {'worktreeId': 'repo::/x/cart', 'title': 'cart: DESIGN', 'state': 'done',
+                   'lastAssistantMessage': 'private', 'updatedAt': int(time.time() * 1000) - 100}
+        workspaces.match_dashboard_agents(data, [session])
+        self.assertEqual(data[0]['workers'], [worker])
+        self.assertEqual(data[1]['workers'], [])
+        self.assertNotIn('private', str(data))
+        with mock.patch.object(wait.panel, 'recent', return_value={'projects': data}):
+            self.assertEqual(wait.agent_activity()['items'][0]['item'], 'cart')
+            self.assertIsNone(wait.agent_activity())
+            item['_session']['at'] += 10
+            item['_session']['newer'] = False
+            self.assertIsNone(wait.agent_activity())
+
+    def test_ambiguous_or_unrelated_sessions_do_not_attach(self):
+        item = {'Item': 'cart', '_path': '/x/cart', '_phase': {'phase': 'DESIGN'}}
+        p = {'items': [item], 'workers': []}
+        session = {'worktreeId': 'repo::/x/cart', 'title': 'cart: DESIGN', 'updatedAt': 999}
+        workspaces.match_dashboard_agents([p], [dict(session, title='cart-new: DESIGN'),
+                                                dict(session, worktreeId='repo::/y/cart')])
+        self.assertNotIn('_session', item)
+        workspaces.match_dashboard_agents([p, dict(p, items=[dict(item)])], [session])
+        self.assertNotIn('_session', item)

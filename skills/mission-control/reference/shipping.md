@@ -1,0 +1,53 @@
+# Shipping: PUSHED to DONE
+
+Read this when an item is ready to push, and when an autopilot event about a PR, a queue or a release needs a decision. The approval and releases handlers in the playbook hold the team's own rules; they win over the defaults here.
+
+## Before the first push
+
+Run the repo's quality gates for the affected code locally (lint, types, unit tests, the end-to-end checks), so CI does not fail on what a local run finds.
+
+## PUSHED (item agent)
+
+- Push once (`[writes] push` must be on).
+- Open the PR: the title holds the issue key; the body in plain words with the object model, the screenshots, the OWNER_TRY result, the rule exceptions, and any manual steps for the owner.
+- Link the PR in the tracker and in the Orca workspace (`orca worktree set --pr <n>`). Move the issues to `IN_REVIEW`.
+
+## SHEPHERD (item agent)
+
+- Watch CI: fix failures, rerun flaky jobs on your own PR, resolve merge conflicts, answer review findings. Stop at merge-ready, or with `STOPPED: <why>`.
+- Never edit the PR title or body while CI runs.
+- A STOP goes back to BUILDING or to the dispatcher, by its reason.
+
+## APPROVAL
+
+The approval handler decides who approves (reference/areas.md):
+- `HUMAN` (default): a person approves. Set the side state `BLOCKED_APPROVAL` and write no review ask unless the handler says so.
+- `BOT`: the review bot's verdict counts. The `verdict` command reads it.
+- `BOT_THEN_LABEL`: the bot first; with no verdict, the handler's fallback, then the self-approve label.
+
+Autopilot adds the self-approve label and queues when ALL hold: the mode is `BOT_THEN_LABEL` with a label, `[writes] label` (and `merge` to queue) is on, CI is green, the item's REVIEW gate line is PASS with `head` equal to the PR head sha, no unresolved review threads, the bot gave no CHANGES verdict, and no changed file is under a protected path or in the gate files. You only read its events and handle what it reports.
+
+A PR with a protected or gate file never takes the label: it waits for the approval the handler names, and it goes to the owner as a decision.
+
+## QUEUE
+
+- Autopilot queues an allowed PR when it is merge-ready and approved. The hard limits apply.
+- OWNER_TRY gates the queue: never queue an item the owner must try (WORKFLOW `human_test_default: always`, or the item's Handling says OWNER_TRY) until gates.jsonl has its OWNER_TRY PASS, or a SKIP the owner gave. Autopilot enforces this.
+- A queued PR is OPEN, not waiting: read the queue state (`isInMergeQueue`, `mergeQueueEntry`, `autoMergeRequest`) before you report it. Say "in the merge queue, position N", "auto-merge armed", "merged", or "not queued" with the reason.
+- If the queue drops the PR, it is OPEN again: back to SHEPHERD.
+
+## MERGED
+
+Autopilot frees the machine at once: the item's dev servers (by PID), its docker stack, the Orca workspace and the local branch. Only the board row, plans and screenshots stay.
+
+## Release
+
+With the releases area on, autopilot tracks the deploy of the merge commit through the releases handler, and the dashboard's Releases tab shows what waits. A failed deploy becomes a Needs-you entry by itself. You only read its events. Without the releases area, a merge counts as released.
+
+## SHIP_CHECK (after autopilot reports the release)
+
+- The dispatcher starts one read-only worker in the home workspace. It checks that the merged change is live (deploy runs green, the app answers) and repeats the core click path in an Orca tab of the home workspace.
+- Production access is READ-ONLY. Never roll back, re-sync, restart or apply by hand: rollbacks go through the Releases tab, which the owner clicks.
+- A failure → tell the owner with the rollback options.
+- On success: mark the row DONE and set the issues `DONE` through the tracker handler. A bug item then waits for its 24-hour check (bugs.md).
+- Then notify the owner (owner.md, Notifications).

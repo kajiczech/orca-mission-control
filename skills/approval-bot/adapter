@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""approval-bot adapter (reference/areas.md): verdict <pr number> -> {state: NONE|PENDING|APPROVED|CHANGES|LOCKED}."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import bot_lib  # noqa: E402
+
+
+def main():
+    settings = json.loads(os.environ.get('MC_SETTINGS') or '{}')
+    repo = json.loads(os.environ.get('MC_REPO') or 'null')
+    if sys.argv[1:2] != ['verdict'] or len(sys.argv) != 3 or not repo:
+        sys.exit('usage: adapter verdict <pr number> (with MC_REPO)')
+    if not (settings.get('bot') or {}).get('login'):
+        print(json.dumps({'state': 'NONE'}))
+        return
+    reviews, requested = bot_lib.read(repo, int(sys.argv[2]))
+    print(json.dumps({'state': bot_lib.verdict(reviews, requested, settings['bot'])}))
+
+
+if __name__ == '__main__':
+    main()

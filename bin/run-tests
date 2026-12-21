@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Run every test package: bin/tests and each skills/<name>/tests, one process per package (each gets its own temp home).
+
+Usage: python3 bin/run-tests [-v]"""
+import glob
+import os
+import re
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(BIN)
+sys.path.insert(0, BIN)
+from lib import proc  # noqa: E402
+
+
+def packages():
+    return [(os.path.join(BIN, 'tests'), BIN)] + [
+        (folder, os.path.dirname(folder)) for folder in sorted(glob.glob(os.path.join(ROOT, 'skills', '*', 'tests')))]
+
+
+def main():
+    total, failed = 0, []
+    env = {k: v for k, v in os.environ.items() if k not in ('MC_TEST_ROOT', 'MC_DRY', 'MISSION_CONTROL_HOME')}
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
+    for start, top in packages():
+        cmd = [sys.executable, '-m', 'unittest', 'discover', '-s', start, '-t', top] + (['-v'] if '-v' in sys.argv else [])
+        result = proc.run(cmd, timeout=900, cwd=top, env=env)
+        found = re.search(r'Ran (\d+) tests?', result.stderr)
+        total += int(found.group(1)) if found else 0
+        label = os.path.relpath(start, ROOT)
+        if result.returncode != 0:
+            failed.append(label)
+            sys.stderr.write(result.stderr)
+        print(f"{label}: {'OK' if result.returncode == 0 else 'FAILED'} ({found.group(1) if found else 0} tests)")
+    print(f"Ran {total} tests in {len(packages())} packages: {'OK' if not failed else 'FAILED: ' + ', '.join(failed)}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()

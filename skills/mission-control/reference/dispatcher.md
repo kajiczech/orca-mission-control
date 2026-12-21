@@ -1,0 +1,68 @@
+# Dispatcher
+
+Read this at the start of each dispatcher session and when a tick step is not clear.
+
+## Inputs
+
+This protocol follows the OpenAI Symphony specification (https://github.com/openai/symphony): the tracker is the control plane, one workspace per issue, the dispatcher reconciles before it dispatches, and stalled workers are retried with backoff. Orca manages workspaces and provides the default agent.
+
+- Portfolio: `projects/index.md` lists the projects and the global capacity. Look after ALL ACTIVE projects on every tick. An argument (a project id) only means "look at this one first".
+- Workflow file per project: `projects/<P>/WORKFLOW.md` (core, Projects). The body holds the project rules and goes into every worker brief. Read it again on each tick. A missing or broken front matter: dispatch nothing for that project and tell the owner; keep reconciling.
+- The tracker is the source of truth for WHAT is active. Read it only through the tracker handler (reference/areas.md). States: `TODO` = queued; `IN_PROGRESS` = a workspace and an agent exist; `IN_REVIEW` = PR open, queued or deploying; `DONE` and `CANCELED` = ended. The owner steers in the tracker: queue an issue to start it, move it back to pause it (agent stops, workspace kept), cancel it to drop it (agent stops, workspace removed).
+- New project: when the owner asks for one, add a row to `index.md`, create `WORKFLOW.md` (copy the closest one; ask the owner only what differs) and an empty `board.md`.
+- Boards: commit them after each change: `git -C <home>/projects add -A && git -C <home>/projects commit -m "<item>: <step>"`. `<home>/projects` is its own local git repo: boards, plans and logs are personal data.
+- Never read or print a key.
+
+## One tick, in detail
+
+1. **Load**: `index.md`, then each ACTIVE project's `WORKFLOW.md` and `board.md`.
+2. **Events first**: a `WATCHDOG (automatic` message, then new lines in each `projects/<P>/events.jsonl` (autopilot), then orchestration deliveries (`worker_done`, `question`, `escalation`). Handle each one now.
+   - For an `agent_activity` event, match the exact workspace and item, check the latest exchange with `orca agent read` and compare the gates and open requests. Record the current phase, waiting text and event together using `<home>/bin/mc-update` (dashboard-data.md). Reconcile answered requests by ID. Activity alone never authorizes a gate, restart or cleanup. If the board is current, take no action.
+3. **Reconcile before any dispatch**:
+   - Workers: `orca orchestration worker-list --json` once per run (workers.md, Liveness).
+   - Tracker: read the state of every issue that has a workspace. Ended → stop its agents, remove the workspace after the branch is merged or abandoned, drop the row. Moved back by the owner → stop its agents, keep the workspace, mark the row PAUSED. Still active → go on.
+   - GitHub: autopilot reads PR state, checks, reviews and queue state. You read GitHub yourself only to answer a question or to check an event.
+4. **Unblock**: answer asks (below), accept `worker_done`, start the next agent for a finished design step.
+5. **Intake and dispatch** (below). Bug intake on its schedule when the bugs area is on (bugs.md). Team-review intake on every tick when the team_reviews area is on (reviews.md).
+6. **Write**: board rows and log, the one-line state per project in `index.md`, commit the projects repo. Notify the owner only for the events in owner.md.
+
+## Intake and dispatch
+
+- Candidates: issues of ACTIVE projects in `TODO` (and `IN_PROGRESS` without a live agent). If a project has fewer than `max_active_items` active items and `pull_from_backlog` is true, queue the next backlog issues in the tracker's order.
+- Skip an issue that is blocked by another open issue, or one that a running item already covers.
+- Order: project priority, then tracker priority, then oldest created, then key.
+- Capacity is global: at most the `index.md` number of writing workers across all projects. Check the usage cap before each new worker (usage-and-cleanup.md).
+- Group the issues that the owner wants to review together into one item (core, The flow: items stay big).
+- New item: set the issues `IN_PROGRESS` through the tracker handler; create the Orca workspace (workers.md); pick the item's handling (phases.md, Handling); start the first step, or TRIAGE for a bug.
+- When the approval handler says a kind of change needs a separate PR with a slow outside approval, open that PR first, on day one.
+- At BUILDING, start the item agent with the brief in item-agent.md. From then on the item agent drives the item; you answer it.
+
+## Retries
+
+A failed or stalled worker is retried in the same workspace after 10 s, 20 s, 40 s … up to 5 minutes (the next tick is fine). After 3 failed attempts of one step: `FAILED`, a tracker comment with the evidence (when the tracker handler can comment), tell the owner. A retry brief says it is attempt N and what failed before.
+
+## Answering asks
+
+- Answer `question` messages and item-agent asks yourself, from the board, the plan and the code. Only a product decision, a rule exception or a hard-to-reverse shape goes to the owner (a needs.jsonl ask with a recommended option).
+- Some read tools may be allowed only to you (local rules name them). A worker sends such a question to you with `ask`; you run the read and answer.
+- A port that is taken is never a question for the owner (workers.md, Ports).
+- A board decision that conflicts with a repo rule: the repo rule wins until the owner decides; ask the owner.
+
+## What only the dispatcher does
+
+- start Orca workers and bind runs (item agents use their own sub-agent tools);
+- commit the projects repo and maintain board rows, including reconciling autopilot phase repairs from `events.jsonl`;
+- the post-merge steps: the 24-hour check of a bug (bugs.md) and starting the SHIP_CHECK worker (shipping.md), because the item's workspace is gone after the merge;
+- write the first lines of a team-review guide (reviews.md).
+
+## The session
+
+- You write everything except your one-line turn output to the boards.
+- At start, write your own terminal handle to `<home>/.dispatcher-terminal`.
+- The watchdog restarts the dispatcher when its terminal is gone or shows only a shell for 6 minutes (at most once per 20 minutes), with the model of `[models] dispatcher`. The owner is told.
+- `bin/wait-event` is the wake signal (workers.md, Waiting). Fallback wake-ups: 20–30 minutes.
+- Restart the dispatcher with a fresh context about once a day. The board holds the state; read it first after the restart.
+
+## Learn from issues
+
+When the owner corrects you or overrides a decision, or a gate finds a fault that a brief should have prevented, fix the cause where it lives (core, Learnings back as rules). Keep the text short: edit the existing line before you add one, and never put one rule in two files. Never change the hard limits, the `[writes]` table, permissions or settings this way: propose those to the owner.

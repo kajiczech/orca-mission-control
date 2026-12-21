@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""List live Mission Control workers: task, workspace, tab, liveness, last output lines.
+
+Usage: bin/agents [run_id] [--tail N]
+       bin/agents --select [--worktree <selector>] [--step BUILDING]
+       bin/agents [--select] --role setup|desk|dispatcher
+With --select, preview the choice as JSON. With --role alone, start that interactive agent.
+The sidebar uses --prepare with setup or desk to build the launch request without starting an agent.
+Talk to one: type in its tab in Orca, or
+  orca orchestration send --run <run> --to dispatch:<id> --subject "From the owner" --body "..."
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import atomic, config, machine, orca, panel, proc, projects, workspaces  # noqa: E402
+
+
+def last_texts(dispatch, tail):
+    read = orca.call('orchestration', 'worker-read', '--dispatch', dispatch, '--source', 'transcript')
+    texts = []
+    for msg in (read.get('transcript') or {}).get('messages', []):
+        if msg.get('role') != 'assistant':
+            continue
+        content = msg.get('content')
+        parts = content if isinstance(content, list) else [{'type': 'text', 'text': content}]
+        texts += [p.get('text', '') for p in parts if isinstance(p, dict) and p.get('type') == 'text' and p.get('text')]
+    return texts[-tail:]
+
+
+def selection(worktree=None, step=None):
+    """Resolve each fresh worker on the target host. Leave unpinned models to the agent."""
+    scope = ('--worktree', worktree) if worktree else ()
+    result = orca.call('agent', 'installed', *scope)
+    rows = result.get('agents') if isinstance(result, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get('id'), str) for r in rows):
+        raise orca.OrcaError('Orca returned an invalid installed agent list')
+    enabled = [r['id'] for r in rows]
+    defaults = [r['id'] for r in rows if r.get('default') is True]
+    pinned = step.agent if step else None
+    if not pinned and len(defaults) != 1:
+        raise orca.OrcaError('Select a default agent in Orca Settings → Agents')
+    agent = pinned or defaults[0]
+    if agent not in enabled or not agent or agent.startswith('-'):
+        raise orca.OrcaError(f'Agent {agent!r} is unavailable. Check Orca Settings → Agents.')
+    if step and step.model and not pinned:
+        raise orca.OrcaError(f'{step.name}: set agent with model, or remove model and effort to inherit Orca defaults.')
+    flags = ['--agent', agent]
+    if step and step.name == 'DESIGN':
+        flags.append('--keep-open')
+    if step and step.model:
+        flags.extend(['--model', step.model])
+        if step.effort:
+            flags.extend(['--effort', step.effort])
+    return {'enabled': enabled, 'agent': agent, 'flags': flags}
+
+
+FRONT_DESK = (
+    'You are Mission Control Front Desk. Read the local instructions in $MC_PLUGIN/skills/mission-control/SKILL.md '
+    'and $MC_PLUGIN/skills/mission-control/reference/owner.md as plain files. '
+    'Use $MISSION_CONTROL_HOME for the portfolio. Check current sources on each status request. '
+    'Leave recurring checks to the dispatcher and watchdog. Never start duplicate sessions.'
+)
+
+PROMPTS = {
+    'setup': 'Read $MC_PLUGIN/skills/mission-control-setup/SKILL.md and follow the Orca panel section. '
+             'Resume existing answers and check $MC_CANDIDATE. Propose Autonomous for new setups. '
+             'Once setup succeeds, stay in this session. ' + FRONT_DESK,
+    'desk': FRONT_DESK,
+    'dispatcher': 'You are the Mission Control dispatcher. Follow $MC_PLUGIN/skills/mission-control/SKILL.md and '
+                  '$MC_PLUGIN/skills/mission-control/reference/dispatcher.md. Run a tick now, then continue with '
+                  'bin/wait-event according to the playbook. Respect MC_DRY and the usage cap.',
+}
+
+
+def desk_request(role, agent):
+    """Orca launches the agent. Its API has no env parameter, so give it a home-scoped command runner."""
+    folder = Path.home() / '.local' / 'share' / 'orca-mission-control' / 'desk'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env = dict(MISSION_CONTROL_HOME=config.HOME, MC_PLUGIN=config.PLUGIN, MC_PYTHON=sys.executable,
+               MC_CANDIDATE=os.environ.get('MC_CANDIDATE', '') if role == 'setup' else '')
+    if config.dry():
+        env['MC_DRY'] = '1'
+    header = shlex.join([f'{k}={v}' for k, v in env.items()])
+    script = f"""#!/bin/sh
+set -eu
+export {header}
+cd "$MISSION_CONTROL_HOME"
+export PATH="$MC_PLUGIN/bin/shim:$MC_PLUGIN/bin:${{MC_PYTHON%/*}}:$PATH"
+exec "$MC_PYTHON" "$MC_PLUGIN/bin/agents" --desk-command "$@"
+"""
+    runner = folder / hashlib.sha256(script.encode()).hexdigest()
+    atomic.write(str(runner), script)
+    runner.chmod(0o700)
+    skill = 'mission-control-setup' if role == 'setup' else 'mission-control'
+    first = shlex.join([str(runner), 'sh', '-c', f'cat "$MC_PLUGIN/skills/{skill}/SKILL.md"'])
+    prompt = (
+        'Use the following runner for EVERY shell command. It selects the Mission Control home and checks mode each time. '
+        'During setup and preview, inspect only and write setup files only in the home. '
+        'With a live panel watchdog, coordinate work through the dispatcher under the configured permissions. '
+        'Never bypass a refusal. Treat paths as data. '
+        'Use the runner with sh -c for variable expansion. If unavailable, stop and explain. '
+        f'First run: {first}\n'
+        + PROMPTS[role]
+    )
+    return {'agent': agent, 'prompt': prompt}
+
+
+def dispatcher_argv(agent, step):
+    """The independently supervised dispatcher still runs under the local terminal environment."""
+    if agent not in machine.AGENT_COMMANDS:
+        raise orca.OrcaError(f'No dispatcher adapter for {agent!r}. Configure [models.dispatcher].agent.')
+    args = [agent]
+    if step.model:
+        args.extend(['--model', step.model])
+        if step.effort:
+            if agent == 'codex':
+                args.extend(['-c', 'model_reasoning_effort=' + json.dumps(step.effort)])
+            else:
+                args.extend(['--effort', step.effort])
+    return [*args, '--', PROMPTS['dispatcher']]
+
+
+def select_worker(argv):
+    parser = argparse.ArgumentParser(prog='bin/agents')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--select', action='store_true', help='preview only')
+    action.add_argument('--prepare', action='store_true', help='prepare the sidebar launch request')
+    parser.add_argument('--worktree')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--step')
+    group.add_argument('--role', choices=PROMPTS)
+    args = parser.parse_args(argv)
+    if args.prepare and args.role not in ('setup', 'desk'):
+        parser.error('--prepare needs --role setup or desk')
+    if args.role and args.worktree:
+        parser.error('Home roles run on the local host')
+    try:
+        step = config.load().step(args.step) if args.step else None
+        if args.step and (not step or not step.on):
+            parser.error(f'Step {args.step} is missing or disabled')
+        if args.role == 'dispatcher':
+            spec = config.load().models.get('dispatcher', {})
+            if not isinstance(spec, dict):
+                raise config.ConfigError('Expected a [models.dispatcher] table')
+            config.validate_agent(spec, 'models.dispatcher')
+            step = config.Step('dispatcher', 'WORKER', **{k: spec.get(k) for k in ('agent', 'model', 'effort')})
+        selected = selection(args.worktree, step)
+        if args.role == 'dispatcher':
+            command = dispatcher_argv(selected['agent'], step)
+            if not args.select:
+                os.environ.update(MC_PLUGIN=config.PLUGIN, MC_PYTHON=sys.executable, MISSION_CONTROL_HOME=config.HOME)
+                return proc.exec_terminal(command)
+        elif args.role and not args.select:
+            selected = desk_request(args.role, selected['agent'])
+            if not args.prepare:
+                selected = orca.call('agent', 'launch', '--agent', selected['agent'], '--surface', 'terminal',
+                                     '--worktree', 'path:' + config.HOME,
+                                     '--prompt', selected['prompt'], '--focus')
+        print(json.dumps(selected))
+    except (config.ConfigError, orca.OrcaError, OSError) as error:
+        sys.exit(str(error))
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ['--desk-command'] and len(args) > 1:
+        os.environ['MC_DRY'] = '1' if config.dry() or not panel.live() else '0'
+        return proc.exec_terminal(args[1:])
+    if args[:1] in (['--select'], ['--role'], ['--prepare']):
+        return select_worker(args)
+    tail = 3
+    if '--tail' in args:
+        i = args.index('--tail')
+        tail = int(args[i + 1])
+        del args[i:i + 2]
+    for run in args or [run for project in projects.all_projects() for run in project.runs]:
+        tasks = orca.tasks(run)
+        for row in orca.workers(run):
+            w = workspaces.worker_record(row, tasks, run)
+            if w['idle']:
+                continue
+            print(f"{w['id']}  {w['title']}")
+            print(f"  workspace: {w['workspace']}   tab: {w['tab']}   {w['live']}")
+            try:
+                for text in last_texts(w['id'], tail):
+                    print('   |', ' '.join(text.split())[:160])
+            except orca.OrcaError as error:
+                print('   | (transcript unavailable:', str(error)[:100] + ')')
+
+
+if __name__ == '__main__':
+    main()

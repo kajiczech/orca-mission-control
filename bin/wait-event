@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Block until something the dispatcher must act on happens, then print it and exit.
+
+Acks heartbeat-only deliveries itself. Exits with one JSON object on stdout:
+  {"event": "orchestration", "run": ..., "deliveryId": ..., "messages": [...]}  (not acked: the dispatcher acks)
+  {"event": "pr", "pr": 42, "repo": "owner/name", "before": {...}, "after": {...}}
+  {"event": "timeout"}
+  {"event": "watchdog", "messages": [...]}
+  {"event": "agent_activity", "items": [...]}
+Usage: bin/wait-event [--timeout-min 30]
+Runs come from `orca_run:` in projects/*/WORKFLOW.md (ACTIVE projects); PRs from `#<n>` in the
+item rows of each board.md. A failed Orca or GitHub read is retried at the next poll, never read as "no event".
+"""
+import fcntl
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import atomic, collect, config, gh, orca, panel, projects  # noqa: E402
+
+ORCA_POLL_S = 20
+PR_POLL_S = 60
+
+
+def runs():
+    return [run for project in projects.active_projects() for run in project.runs]
+
+
+def prs():
+    """(repo, number) of every PR on the boards of the active projects."""
+    return sorted({(project.repo.github, n) for project in projects.active_projects() for item in project.board.items
+                   for n in projects.pr_numbers(item)})
+
+
+def pr_state(key):
+    try:
+        return gh.pr_state(key[1], key[0])
+    except gh.GhError:
+        return None
+
+
+def single_instance():
+    # Two waiters race for one delivery: one claims it, and the other (or a killed waiter) never prints it.
+    lock = open(f'{config.HOME}/.wait-event.lock', 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(json.dumps({'event': 'already_running'}))
+        sys.exit(3)
+    return lock
+
+
+def check_run(run):
+    """The pending delivery of one run, or None. Heartbeat-only deliveries are acked here."""
+    try:
+        # check on a run the coordinator is not bound to fails (consumer_fenced): bind first
+        orca.call('orchestration', 'run-use', '--id', run)
+        batch = orca.call('orchestration', 'check', '--run', run)
+    except orca.OrcaError as error:
+        print(time.strftime('%H:%M'), f'wait-event: {run}: {error}', file=sys.stderr, flush=True)
+        return None
+    messages = batch.get('messages') or []
+    if not messages:
+        return None
+    if all(m.get('type') == 'heartbeat' for m in messages):
+        try:
+            orca.call('orchestration', 'check', '--run', run, '--ack', batch['deliveryId'])
+        except orca.OrcaError:
+            pass
+        return None
+    return {'event': 'orchestration', 'run': run, 'deliveryId': batch['deliveryId'],
+            'messages': [{k: m.get(k) for k in ('id', 'type', 'subject', 'body', 'payload', 'from_handle')} for m in messages]}
+
+
+def wake_for_watchdog():
+    """Return queued reminders to the dispatcher without typing into a busy terminal."""
+    state = collect.watchdog_state()
+    if config.dry() or not state.get('wake_waiter') or time.time() - state['checked_at'] > 600:
+        return False
+    receipt = collect.watchdog_state(config.WATCHDOG_RECEIPT)
+    pending = {key: e for key, e in state['seen'].items() if e.get('pending')}
+    messages = [e['text'] for k, e in pending.items() if receipt.get(k) != e['queued_at']]
+    if not messages:
+        return False
+    print(json.dumps({'event': 'watchdog', 'messages': messages}), flush=True)
+    os.makedirs(os.path.dirname(config.WATCHDOG_RECEIPT), exist_ok=True)
+    atomic.write_json(config.WATCHDOG_RECEIPT, {k: e['queued_at'] for k, e in pending.items()})
+    return True
+
+
+def agent_activity():
+    """Wake once per completed conversation newer than its row, including chats without a worker_done."""
+    data = None if config.dry() else panel.recent()
+    if not data:
+        return None
+    receipt = os.path.join(config.HOME, '.cache', 'agent-activity.json')
+    seen = collect.watchdog_state(receipt)
+    pending = []
+    for project in data['projects']:
+        for item in project['items']:
+            session = item.get('_session') or {}
+            if not session.get('newer') or session.get('state') != 'done' or item.get('_in_history'):
+                continue
+            key = f"{project['id']}|{item['Item']}"
+            if session['at'] <= seen.get(key, 0) or time.time() - session['at'] / 1000 > 86400:
+                continue
+            seen[key] = session['at']
+            pending.append({'project': project['id'], 'item': item['Item'], 'at': session['at']})
+    if pending:
+        atomic.write_json(receipt, seen)
+        return {'event': 'agent_activity', 'items': pending,
+                'instruction': 'Check the latest item conversation, gates and asks. Reconcile board and requests. '
+                               'Activity alone grants no approval or permission to resume paused work.'}
+
+
+def main():
+    lock = single_instance()  # noqa: F841 - held until the process exits
+    timeout_min = float(sys.argv[sys.argv.index('--timeout-min') + 1]) if '--timeout-min' in sys.argv else 30
+    deadline = time.time() + timeout_min * 60
+    if wake_for_watchdog():
+        return
+    baseline = {key: pr_state(key) for key in prs()}
+    next_pr_poll = time.time() + PR_POLL_S
+    while time.time() < deadline:
+        if wake_for_watchdog():
+            return
+        for run in runs():
+            if (event := check_run(run)):
+                print(json.dumps(event))
+                return
+        if (event := agent_activity()):
+            print(json.dumps(event))
+            return
+        if time.time() >= next_pr_poll:
+            next_pr_poll = time.time() + PR_POLL_S
+            for key in prs():
+                now = pr_state(key)
+                if now is None:
+                    continue
+                before = baseline.get(key)
+                if before is not None and now != before:
+                    print(json.dumps({'event': 'pr', 'repo': key[0], 'pr': key[1], 'before': before, 'after': now}))
+                    return
+                baseline[key] = now
+        time.sleep(ORCA_POLL_S)
+    print(json.dumps({'event': 'timeout'}))
+
+
+if __name__ == '__main__':
+    main()

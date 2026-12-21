@@ -1,0 +1,59 @@
+version = 1
+
+[owner]
+github_login = "alice"
+name = "Alice"
+timezone = "UTC"
+
+[home]
+dashboard_port = 8799
+
+[[repos]]
+id = "shop"
+github = "acme/shop"
+checkout = "~/src/shop"
+base = "main"
+orca_repo = "shop"
+workspaces_root = "~/orca/workspaces/shop"
+
+[repos.areas.releases]
+skill = "releases-shop"
+
+[[repos]]
+id = "docs"
+github = "acme/docs"
+checkout = "~/src/docs"
+base = "main"
+orca_repo = "docs"
+workspaces_root = "~/orca/workspaces/docs"
+
+[writes]
+label = true
+
+[models]
+dispatcher = { model = "sonnet", effort = "medium" }
+
+[machine]
+review_slots = 3
+test_db_prefix = "mc_"
+
+[phases]
+aliases = { HUMAN_TEST = "OWNER_TRY" }
+
+[areas.tracker]
+skill = "tracker-github"
+
+[areas.approval]
+skill = "approval-bot"
+
+[areas.approval.settings]
+mode = "BOT_THEN_LABEL"
+label = "self-approve"
+
+[areas.audit]
+skill = "audit-default"
+
+[areas.releases]
+skill = "releases-github-environments"
+
+[areas.bugs]

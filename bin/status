@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Live status of every ACTIVE project, built from the tracker, Orca and GitHub (never from board prose alone).
+
+Usage: bin/status [--json]
+Shows: the Needs-you list, then per project its tracker issues, the live workers and each PR in flight.
+The data builder is lib/collect.py (the dashboard's /api uses the same).
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import collect  # noqa: E402
+
+
+def main():
+    data = collect.collect()
+    if '--json' in sys.argv:
+        print(json.dumps(data))
+        return
+    print('Needs you:')
+    for need in data['needs']:
+        where = f"{need['project_name'] or need['project'] or ''} {need['item'] or ''}".strip()
+        print(f"  [{need['kind']}] {where + ': ' if where else ''}{need['text'][:140]}")
+    if data['usage'].get('five_hour') is not None:
+        print(f"\nUsage: 5h {data['usage']['five_hour']}%{'  CAP: start nothing new' if data['usage']['cap'] else ''}")
+    for project in data['projects']:
+        print(f"\n{project['id']} — {project['name']}")
+        if project['issues'] is None and project['tracker_project']:
+            print('  tracker: unavailable')
+        for issue in project['issues'] or []:
+            print(f"  {issue['key']:9} {issue['state']:12} {issue['title'][:60]}")
+        for w in project['workers']:
+            print(f"  worker {w['id']}  {w['title']}  [{w['workspace']}, {w['live']}]")
+        for pr in project['prs']:
+            queue = f", queue {pr['queue']}" if pr['isInMergeQueue'] else ''
+            print(f"  PR #{pr['number']}  {pr['state']}, review {pr['reviewDecision']}, checks {pr['checks']}{queue}")
+    for source, error in data['errors'].items():
+        print(f'\nREAD FAILED {source}: {error[:160]}')
+
+
+if __name__ == '__main__':
+    main()

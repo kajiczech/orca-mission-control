@@ -1,0 +1,38 @@
+{
+ "local": [
+  {
+   "key": "base_branch",
+   "value": "trunk"
+  },
+  {
+   "key": "commands",
+   "value": {
+    "test": "make test",
+    "lint": "make lint"
+   }
+  }
+ ],
+ "github": [
+  {
+   "key": "merge_queue",
+   "value": true
+  },
+  {
+   "key": "required_checks",
+   "value": [
+    "build",
+    "test"
+   ]
+  },
+  {
+   "key": "default_branch",
+   "value": "trunk"
+  }
+ ],
+ "absent": {
+  "local": [
+   "tracker_keys",
+   "hash_refs"
+  ]
+ }
+}

@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Add or replace a key in the macOS login keychain: mc-key <item>. `security` asks for the value itself,
+so the value never appears on a command line, in the shell history or in a transcript."""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import proc  # noqa: E402
+
+
+def main():
+    if len(sys.argv) != 2 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', sys.argv[1]):
+        sys.exit('usage: mc-key <keychain item name>   (letters, digits, . _ -)')
+    sys.exit(proc.passthrough(['security', 'add-generic-password', '-U', '-s', sys.argv[1], '-a', os.environ.get('USER', ''), '-w']))
+
+
+if __name__ == '__main__':
+    main()

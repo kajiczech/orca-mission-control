@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Setup and explicit activation from the Orca sidebar."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import atomic, build, config, doctor, ignore, orca, panel, proc, projects, setup_draft
+from lib.scan import local_repo, releases
+
+HOME = Path(config.HOME)
+ROOT = HOME / 'projects'
+
+
+def status():
+    """Configured repositories can be idle. An empty portfolio is different from an empty task list."""
+    if not (HOME / 'config.toml').exists():
+        return 'resume' if Path(setup_draft.path(HOME)).exists() else 'new'
+    try:
+        cfg = config.load()
+        if not cfg.owner.get('github_login') or not 1 <= cfg.dashboard_port <= 65535:
+            return 'repair'
+        if not all(c.ok for c in doctor.adapter_checks()):
+            return 'repair'
+        if Path(setup_draft.path(HOME)).exists():
+            return 'resume'
+        boards = projects.all_projects()
+        if not boards or not (ROOT / 'index.md').is_file():
+            return 'projects'
+        for project in boards:
+            cfg.repo(project.repo_id)
+            if not project.workflow.get('status') or not Path(project.path('board.md')).is_file():
+                return 'projects'
+        if build.stale():
+            return 'playbook'
+        return 'ready'
+    except (ValueError, TypeError, OSError, build.BuildError, AttributeError):
+        return 'repair'
+
+
+def available_port():
+    with socket.socket() as sock:
+        try:
+            sock.bind(('127.0.0.1', 8765))
+        except OSError:
+            sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def suggest(paths):
+    repos = []
+    for path in paths:
+        facts = {f.key: f.value for f in local_repo.remote_and_base(path)}
+        github = facts.get('github', '')
+        if not re.fullmatch(r'[\w.-]+/[\w.-]+', github) or not facts.get('base_branch'):
+            raise ValueError('Check the origin and base branch for ' + path)
+        name = github.split('/')[1]
+        repos.append(dict(id=name, github=github, base=facts['base_branch'], checkout=os.path.realpath(path),
+                          orca_repo=name, workspaces_root=str(Path.home() / 'orca' / 'workspaces' / name)))
+    writes = setup_draft.resume(HOME).get('writes')
+    if writes is None:
+        writes = config.load().writes if (HOME / 'config.toml').exists() else dict.fromkeys(config.WRITE_KINDS, True)
+    return dict(repos=repos, home={'dashboard_port': available_port()}, machine={'scan_services': False},
+                areas={k: {'skill': v} for k, v in [('tracker', 'tracker-files'), ('approval', 'approval-human'),
+                                                    ('audit', 'audit-default')]}, writes=writes)
+
+
+def first_app_hint(consumers, order):
+    """Suggest a provider only from a named rollout input or a single deployment prerequisite."""
+    providers = {c['provider'] for c in consumers if 'provider' in c}
+    if providers:
+        return {'role': next(iter(providers))} if len(providers) == 1 else None
+    targets = {(c['workflow'], c['job']) for c in consumers}
+    upstream = {(d['workflow'], d['before']) for d in order
+                if not targets or (d['workflow'], d['after']) in targets}
+    if len(upstream) != 1:
+        return None
+    workflow, job = upstream.pop()
+    if re.search(r'(?:^|[_-])(api|backend|deploy|release)(?:$|[_-])', job, re.I):
+        return {'workflow': workflow, 'job': job}
+    return None
+
+
+def suggest_releases(path):
+    """Keep proposals separate from config until the owner confirms the production apps."""
+    facts = local_repo.release_facts(path)
+    schemas = [f.source for f in facts if f.key == 'api_schema']
+    migrations = [dict(f.value, example=f.source) for f in facts if f.key == 'migration_files']
+    consumers = [dict(f.value, workflow=f.source) for f in facts if f.key == 'deployment_schema']
+    candidates = {c['schema_path'] for c in consumers} or set(schemas)
+    settings, matches = {}, migrations
+    if len(candidates) == 1:
+        schema = settings['schema_path'] = next(iter(candidates))
+        scope = releases.service(os.path.dirname(schema))
+        matches = [m for m in migrations if m['scope'] == scope]
+    if len(matches) == 1:
+        settings['migration_pattern'] = matches[0]['migration_pattern']
+    order = [dict(f.value, workflow=f.source) for f in facts if f.key == 'deployment_dependency']
+    return {'settings': settings, 'schema_candidates': sorted(candidates), 'migration_candidates': migrations,
+            'schema_consumers': consumers, 'deployment_order': order,
+            'deploy_first_candidate': first_app_hint(consumers, order)}
+
+
+def activation():
+    """Bind the start button to the configuration the owner reviewed."""
+    cfg = config.load()
+    if config.dry() or panel.live() or not any(cfg.writes.values()):
+        return None
+    return {'revision': hashlib.sha256((HOME / 'config.toml').read_bytes()).hexdigest(),
+            'repos': [r.github for r in cfg.repos], 'writes': [k for k, on in cfg.writes.items() if on]}
+
+
+def verify_activation(revision):
+    if status() != 'ready' or (activation() or {}).get('revision') != revision:
+        raise ValueError('Setup or permissions changed. Reopen Mission Control.')
+
+
+def start_panel(revision):
+    verify_activation(revision)
+    with (HOME / '.watchdog-terminal').open('a+') as receipt:
+        fcntl.flock(receipt, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        env = dict(os.environ, PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ['PATH'])
+        proc.check([f'{config.PLUGIN}/bin/agents', '--select', '--role', 'dispatcher'], env=env)
+        repos = orca.call('repo', 'list')
+        if repos.get('truncated') or not isinstance(repos.get('repos'), list):
+            raise ValueError('Could not verify the Orca workspace list.')
+        if not any(r.get('path') and Path(r['path']).resolve() == HOME.resolve() for r in repos['repos']):
+            orca.call('repo', 'add', '--path', str(HOME), '--kind', 'folder')
+        titles = {config.TITLES[k] for k in ('dispatcher', 'watchdog')}
+        if any(t.get('title') in titles for t in orca.terminals(str(HOME))):
+            raise ValueError('A dispatcher or watchdog already exists. Check its terminal before restarting.')
+        verify_activation(revision)
+        handle = orca.start_home_terminal('watchdog', 'watchdog', '--panel', '--with-dispatcher')
+        if not handle:
+            raise ValueError('Check the watchdog terminal. Orca did not confirm startup.')
+        receipt.truncate(0)
+        receipt.write(handle + '\n')
+
+
+def prepare():
+    """Only collect local suggestions. Nothing is selected until confirmed in the setup session."""
+    if not ROOT.exists():
+        proc.check(['git', 'init', '-q', str(ROOT)])
+    candidate = os.environ.get('MC_CANDIDATE')
+    if not candidate or not Path(candidate, '.git').exists() or status() != 'new':
+        return
+    try:
+        proposal = suggest([candidate])
+    except ValueError:
+        return  # No GitHub origin or initial commit yet. Front Desk can ask instead.
+    cache = HOME / '.cache'
+    cache.mkdir(exist_ok=True)
+    atomic.write_json(cache / 'setup-proposal.json', proposal, indent=2)
+
+
+def create(path, text):
+    try:
+        with path.open('x', encoding='utf-8') as f:
+            f.write(text)
+    except FileExistsError:
+        pass
+
+
+def scaffold():
+    """Only for a new portfolio. Never rewrite a person's existing board or guess their tracker project."""
+    cfg = config.load()
+    if projects.all_projects() or (ROOT / 'index.md').exists():
+        raise ValueError('Portfolio already exists. Resume from its existing boards and index.')
+    for repo in cfg.repos:
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', repo.id) or repo.id.upper() == 'REVIEWS':
+            raise ValueError('Use a simple repository id other than REVIEWS.')
+        if (ROOT / repo.id).exists():
+            raise ValueError('Project directory already exists. Resume without replacing it.')
+    ROOT.mkdir(exist_ok=True)
+    if not (ROOT / '.git').exists():
+        proc.check(['git', 'init', '-q', str(ROOT)])
+    index = ['# Projects', '', '| Project | Name | Priority | Status | State |', '|---|---|---|---|---|']
+    for n, repo in enumerate(cfg.repos, 1):
+        folder = ROOT / repo.id
+        folder.mkdir()
+        tracker = 'tracker_project: *\n' if cfg.area('tracker', repo.id).skill == 'tracker-files' else ''
+        create(folder / 'WORKFLOW.md', f'---\nname: {repo.id}\nrepo: {repo.id}\n{tracker}status: ACTIVE\npriority: {n}\n---\n')
+        create(folder / 'board.md', f'# {repo.id}\n\n## Items\n\n'
+               '| Item | Issues | Orca workspace (branch) | Ports | PR | Phase | Workers (dispatch ids) | Attempts | Waiting for | Last event |\n'
+               '|---|---|---|---|---|---|---|---|---|---|\n\n## Decisions\n\n## Log\n')
+        index.append(f'| {repo.id} | {repo.id} | {n} | ACTIVE | Ready |')
+    create(ROOT / 'index.md', '\n'.join(index) + '\n')
+    build.ensure()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--status', action='store_true')
+    group.add_argument('--suggest', nargs='+', metavar='CHECKOUT')
+    group.add_argument('--suggest-releases', metavar='CHECKOUT', help='preview release warnings without changing config')
+    group.add_argument('--prepare', action='store_true')
+    group.add_argument('--scaffold', action='store_true')
+    group.add_argument('--start', metavar='REVISION')
+    args = parser.parse_args()
+    if args.suggest_releases:
+        print(json.dumps(suggest_releases(args.suggest_releases)))
+        return
+    if args.start is not None:
+        start_panel(args.start)
+        return
+    if args.suggest:
+        print(json.dumps(suggest(args.suggest)))
+        return
+    if args.prepare or args.scaffold:
+        problems = ignore.ensure(config.HOME)
+        if problems:
+            sys.exit('\n'.join(problems))
+        if args.scaffold:
+            scaffold()
+        else:
+            prepare()
+    state = status()
+    result = {'state': state}
+    if state == 'ready':
+        result.update(port=config.load().dashboard_port, id=config.dashboard_id(), live=panel.live() and not config.dry(),
+                      activation=activation())
+    print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, proc.CommandFailed, build.BuildError) as error:
+        sys.exit(str(error))

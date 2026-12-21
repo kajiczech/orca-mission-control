@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Compile $MISSION_CONTROL_HOME/PLAYBOOK.md from the core, the steps, the chosen handlers and local/*.md.
+Usage: bin/mc-build [--check]   (--check: exit 1 when the playbook is stale, write nothing)"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import build  # noqa: E402
+
+
+def main():
+    try:
+        if '--check' in sys.argv:
+            stale = build.stale()
+            print('playbook is stale' if stale else 'playbook is up to date')
+            sys.exit(1 if stale else 0)
+        print('built' if build.ensure() else 'up to date', os.path.join(build.config.HOME, 'PLAYBOOK.md'))
+    except build.BuildError as error:
+        print(f'mc-build: {error}', file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

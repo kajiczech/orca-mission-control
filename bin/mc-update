@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Publish a direct conversation's outcome to one board row, without waiting for a dispatcher turn."""
+import argparse
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import config, needs, phases, projects
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('project')
+    parser.add_argument('item')
+    parser.add_argument('--phase', help='current workflow step, optionally with a side state')
+    parser.add_argument('--waiting')
+    parser.add_argument('--event')
+    parser.add_argument('--resolve', action='append', default=[], metavar='ASK_ID')
+    args = parser.parse_args()
+    project = next((p for p in projects.active_projects() if p.id == args.project), None)
+    matches = [it for it in project.board.items if it.get('Item') == args.item] if project else []
+    if len(matches) != 1:
+        parser.error('Expected one active project and one matching item.')
+    item = matches[0]
+    path = project.path('needs.jsonl')
+    rows = projects.read_jsonl(path)
+    resolved = needs.resolved_ids(rows)
+    asks = {e['id']: e['text'] for e in needs.ask_entries(project.id, rows)
+            if e['item'] == args.item and e['id'] not in resolved}
+    if not (args.event or args.waiting or args.phase or args.resolve):
+        print('Current phase:', item['Phase'])
+        for key, text in asks.items():
+            print(key, text)
+        return
+    if config.dry() or not (args.event and args.waiting):
+        parser.error('Updates require live mode, --event and --waiting.')
+    if not set(args.resolve) <= asks.keys():
+        parser.error('Unknown or already resolved ask for this item. Run without options to list IDs.')
+    phase = args.phase or item['Phase']
+    parsed = phases.parse(phase)
+    if args.phase and (not parsed['phase'] or phase != ' '.join(filter(None, (parsed['phase'], parsed['side'])))):
+        parser.error('Use a configured step and optional side state.')
+    before = phases.parse(item['Phase'])
+    if before['phase'] == 'DONE' or (before['side'] == 'PAUSED' and parsed['side'] != 'PAUSED'):
+        parser.error('The dispatcher must reopen a paused or completed item first.')
+    now = time.strftime('%Y-%m-%d %H:%M')
+    changes = {'Phase': phase, 'Waiting for': args.waiting, 'Last event': f'{now} {args.event}'}
+    if not projects.update_item(project.path('board.md'), args.item, changes, expected=item,
+                                event=f'{now} {args.item}: {args.event}'):
+        parser.error('Board changed or malformed. Check the row and use single lines without pipes.')
+    for key in dict.fromkeys(args.resolve):
+        projects.append_jsonl(path, {'time': now, 'resolved': key, 'action': 'respond', 'note': args.event})
+
+
+if __name__ == '__main__':
+    main()

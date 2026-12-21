@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Post a folder of screenshots as one comment on a pull request.
+
+  bin/pr-shots <pr> <screenshots folder> [title] [--repo <repo id>]
+
+gh cannot upload images, so an Orca tab on the PR does what drag-and-drop does: each image goes
+into the comment box, GitHub stores it under user-attachments, and the script reads the link back
+and clears the box. The comment itself is posted with gh. File names `NN-<role>-<what>.png` become captions.
+"""
+import base64
+import glob
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import config, orca, proc  # noqa: E402
+
+DROP = """(async()=>{
+ const t=document.querySelector('textarea#new_comment_field, textarea[name="comment[body]"]');
+ if(!t) return 'ERROR no comment box (signed out?)';
+ t.value=''; const bin=atob('%s'); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+ const dt=new DataTransfer(); dt.items.add(new File([u],'%s',{type:'%s'}));
+ (t.closest('file-attachment')||t).dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
+ for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500)); if(/user-attachments\\/assets/.test(t.value)&&!/Uploading/.test(t.value)) break;}
+ const v=t.value; t.value=''; t.dispatchEvent(new Event('input',{bubbles:true})); return v;})()"""
+
+
+def upload(page, path):
+    kind = 'image/jpeg' if path.lower().endswith(('.jpg', '.jpeg')) else 'image/png'
+    js = DROP % (base64.b64encode(open(path, 'rb').read()).decode(), os.path.basename(path), kind)
+    result = orca.call('eval', '--page', page, '--expression', js, timeout=90)
+    found = re.search(r'https://github\.com/user-attachments/assets/[\w-]+', str(result.get('result', '')))
+    if not found:
+        sys.exit(f'upload failed for {path}: {result}')
+    return found.group(0)
+
+
+def caption(path):
+    words = re.sub(r'^\d+-', '', os.path.splitext(os.path.basename(path))[0]).replace('-', ' ')
+    return words[:1].upper() + words[1:]
+
+
+def main():
+    args = sys.argv[1:]
+    repo_id = None
+    if '--repo' in args:
+        i = args.index('--repo')
+        repo_id = args[i + 1]
+        del args[i:i + 2]
+    if len(args) < 2:
+        sys.exit(__doc__)
+    pr, folder = args[0], args[1]
+    title = args[2] if len(args) > 2 else 'Manual test screenshots'
+    repo = config.load().repo(repo_id).github
+    runs = sorted(d for d in glob.glob(f'{folder}/run-*') if os.path.isdir(d))
+    if runs:  # an item folder: post only the latest manual test run
+        folder = runs[-1]
+    files = sorted(f for f in glob.glob(f'{folder}/*') if f.lower().endswith(('.png', '.jpg', '.jpeg')))
+    if not files:
+        sys.exit(f'no images in {folder}')
+    page = orca.call('tab', 'create', '--url', f'https://github.com/{repo}/pull/{pr}', timeout=90)['browserPageId']
+    try:
+        orca.call('wait', '--timeout', '30000', timeout=40)
+        lines = [f'## {title}', '']
+        for f in files:
+            lines += [f'**{caption(f)}**', '', f'<img width="720" alt="{caption(f)}" src="{upload(page, f)}" />', '']
+            print('uploaded', os.path.basename(f), flush=True)
+    finally:
+        orca.call('tab', 'close', '--page', page)
+    proc.check(['gh', 'pr', 'comment', pr, '--repo', repo, '--body-file', '-'], input='\n'.join(lines), timeout=60)
+
+
+if __name__ == '__main__':
+    main()

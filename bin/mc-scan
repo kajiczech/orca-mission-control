@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Read-only facts about a repo, as JSON, for setup. It never writes and never runs the repo's scripts.
+Usage: bin/mc-scan local <path>   |   bin/mc-scan github <owner/name>"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ('local', 'github'):
+        sys.exit(__doc__)
+    if sys.argv[1] == 'local':
+        from lib.scan import local_repo
+        facts = local_repo.scan(sys.argv[2])
+    else:
+        from lib.scan import github_repo
+        facts = github_repo.scan(sys.argv[2])
+    print(json.dumps([f.as_dict() for f in facts], indent=1))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Mission Control watchdog: finds stalls the dispatcher missed and nudges it, and runs the autopilot duties.
+
+Runs in its own Orca terminal (title mission-control-watchdog): bin/watchdog [--once] [--dry] [--panel]
+Every 3 minutes:
+  - the autopilot duties (bin/autopilot: review approved, PR merged, label and queue, release, usage cap)
+  - from Orca and the boards (facts only, no model):
+    1. finished worker not handled: dispatch completed or failed, live or exited, release not requested
+    2. worker needs attention: a question or escalation open on a live worker
+    3. stalled item: an item in a working phase with no running worker and no live item agent in its workspace
+    4. idle dispatcher: dispatcher at its prompt, no bin/wait-event running
+A problem that lasts past its grace time is sent to the dispatcher terminal as one WATCHDOG message.
+The same problem is sent again every 15 minutes. After 3 deliveries it goes to watchdog.json, which the
+dashboard shows under "Needs you", and to a macOS notification. A source Orca cannot read is skipped, never
+read as "nothing there". Restarts itself in place when its code (this file, bin/autopilot, bin/lib) changes.
+"""
+import fcntl
+import glob
+import json
+import os
+import sys
+import time
+import traceback
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import atomic, autopilot, build, collect, config, machine, orca, phases, panel, proc, selfcheck, snapshot, workspaces  # noqa: E402
+
+POLL_S = 180
+RESEND_S = 15 * 60
+ESCALATE_AFTER = 3
+GRACE_S = {'finished': 2 * 60, 'attention': 10 * 60, 'stalled': 15 * 60, 'idle': 6 * 60, 'drift': 15 * 60}
+# 'failure' only marks a failed dispatch; the 'finished' rule already sends that to the dispatcher, once.
+ATTENTION = {'question', 'escalation', 'blocked'}
+
+
+def dry():
+    """--dry, or MC_DRY=1: report what it would send or apply, change nothing."""
+    return '--dry' in sys.argv or config.dry()
+
+
+def waiter_running():
+    """The bin/wait-event of this home holds its lock (another home's waiter does not count)."""
+    try:
+        with open(f'{config.HOME}/.wait-event.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return False
+    except BlockingIOError:
+        return True
+
+
+def worker_problems(project, records):
+    found = {}
+    for w in records:
+        if w['status'] in ('completed', 'failed') and w['live'] in ('live', 'exited') and w['release'] == 'not_requested':
+            found[f"finished:{w['id']}"] = (
+                'finished', f"{project}: worker {w['id']} ({w['title']}) {w['status']} but not handled. "
+                            f"Read its result, ack its event, then release or retain it and start the next step.")
+        open_attention = set(w['attention']) & ATTENTION
+        if w['live'] == 'live' and w['release'] != 'released' and open_attention:
+            found[f"attention:{w['id']}"] = (
+                'attention', f"{project}: worker {w['id']} ({w['title']}) needs you: {', '.join(sorted(open_attention))}. "
+                             f"Answer its question or escalation (orchestration check --run {w['run']}).")
+    return found
+
+
+def stalled_items(snap, project):
+    found = {}
+    if snap.failed('worktrees') or any(snap.failed(f'workers:{run}') for run in project.runs):
+        return found
+    # A retained live item agent owns its item: it runs its own sub-agents, which Orca does not list as workers.
+    running = [w['path'] for w in snap.workers[project.id]
+               if workspaces.running(w) or (w['retained'] and w['live'] == 'live')]
+    for item in project.board.items:
+        parsed = item['_phase']
+        if not item['_path'] or parsed['side'] or parsed['phase'] not in phases.WORKER_PHASES:
+            continue
+        busy = any(workspaces.inside(path, item['_path']) for path in running)
+        if dry():
+            print('item', project.id, item.get('Item'), parsed['phase'], 'running' if busy else 'NO WORKER', file=sys.stderr)
+        if busy:
+            continue
+        try:
+            sessions = orca.workspace_agents(item['_path']) or machine.agents_in(item['_path'])
+        except orca.OrcaError:
+            continue
+        if sessions:
+            text = (f"{project.id}: item {item.get('Item')} is in {item.get('Phase', '')[:40]} and its workspace has "
+                    f"{len(sessions)} live agent session(s) but no running worker. REUSE one: send it the next step "
+                    f"(check orca agent list for the matching chat or terminal). Do not start a new worker.")
+        else:
+            text = (f"{project.id}: item {item.get('Item')} is in {item.get('Phase', '')[:40]} but no agent lives "
+                    f"in its workspace. Start the next worker for it, or set the phase to what it waits for.")
+        found[f"stalled:{project.id}:{item.get('Item')}"] = ('stalled', text)
+    return found
+
+
+def dispatcher_problems():
+    """Never send a wake-up to a shell, another workspace, or an agent awaiting input."""
+    handle = config.dispatcher_handle()
+    try:
+        matches = orca.dispatcher_terminals()
+        if len(matches) > 1:
+            return {'dispatcher:ambiguous': ('idle', 'More than one dispatcher terminal in this home.')}, None
+        if not matches or not handle or handle != matches[0].get('handle'):
+            return {'dispatcher:gone': ('idle', 'Dispatcher terminal missing or changed. Check its handle.')}, None
+        state = orca.terminal_agent_state(matches[0])
+    except orca.OrcaError as error:
+        print('Dispatcher status unavailable:', error, flush=True)
+        return {}, None
+    if not state:
+        return {'dispatcher:unknown': ('idle', 'Cannot verify the dispatcher agent. Check its terminal.')}, None
+    if state == 'done' and not waiter_running():
+        return {'dispatcher:ready': ('idle', 'Run the next Mission Control tick and wait for events.')}, handle
+    return {}, None
+
+
+RESTART_EVERY_S = 20 * 60
+
+
+def restart_dispatcher():
+    """Adopt a verified dispatcher, or open a new one only when its named terminal is absent."""
+    matches = orca.dispatcher_terminals()
+    if matches:
+        if len(matches) != 1 or not orca.terminal_agent_state(matches[0]):
+            return ''
+        handle = matches[0].get('handle')
+        note = 'adopted the live dispatcher terminal'
+    else:
+        handle = orca.start_home_terminal('dispatcher', 'agents', '--role', 'dispatcher')
+        note = 'opened a dispatcher terminal'
+    if not handle:
+        return ''
+    with open(config.DISPATCHER_FILE, 'w') as stream:
+        stream.write(handle + '\n')
+    return f'{note} {handle}'
+
+
+def heal_dispatcher(state, found):
+    """Rate-limit attempts to bring back a missing dispatcher."""
+    if dry() or time.time() - state.get('dispatcher_restart', 0) < RESTART_EVERY_S:
+        return
+    state['dispatcher_restart'] = time.time()
+    try:
+        note = restart_dispatcher()
+    except orca.OrcaError as error:
+        print(time.strftime('%H:%M'), 'dispatcher restart failed:', error, flush=True)
+        return
+    if note:
+        found.pop('dispatcher:gone', None)
+        print(time.strftime('%H:%M'), 'dispatcher restart:', note, flush=True)
+        notify('Mission Control: ' + note)
+
+
+def problems():
+    snap = snapshot.Snapshot()
+    found = {}
+    for project in snap.projects:
+        found.update(worker_problems(project.id, snap.workers[project.id]))
+        found.update(stalled_items(snap, project))
+    more, handle = dispatcher_problems()
+    found.update(more)
+    # A panel snapshot can predate an autopilot repair. Never send a stale phase warning.
+    unknown = {f"unknown-phase:{p.id}:{it.get('Item')}" for p in snap.projects for it in p.board.items
+               if it['_phase']['unknown']}
+    found.update({k: v for k, v in drift().items() if not k.startswith('unknown-phase:') or k in unknown})
+    return found, handle
+
+
+def drift():
+    if "--panel" in sys.argv:
+        data = panel.recent()
+        return drift_findings(data) if data else {}
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{config.load().dashboard_port}/api', timeout=60) as response:
+            if response.headers.get('X-Mission-Control-Home') != config.dashboard_id():
+                return {}
+            data = json.load(response)
+    except (OSError, ValueError):
+        return {}
+    return drift_findings(data)
+
+
+def drift_findings(data):
+    return {key: ('drift', 'DRIFT: ' + text) for key, text in selfcheck.findings(data).items()}
+
+
+def notify(text):
+    proc.run(['osascript', '-e', f'display notification {json.dumps(text[:200])} with title "Mission Control watchdog"'])
+
+
+def keep_dashboard_up():
+    """The dashboard dies with its terminal. If nothing answers on its port, start it in a new terminal."""
+    try:
+        urllib.request.urlopen(f'http://127.0.0.1:{config.load().dashboard_port}/', timeout=10)
+        return
+    except OSError:
+        pass
+    try:
+        handle = orca.start_home_terminal('dashboard', 'dashboard')
+    except orca.OrcaError as error:
+        print(time.strftime('%H:%M'), 'dashboard is down and could not be started:', error, flush=True)
+        return
+    if handle:
+        open(f'{config.HOME}/.dashboard-terminal', 'w').write(handle + '\n')
+    print(time.strftime('%H:%M'), 'dashboard was down: started it again', handle or '(no handle)', flush=True)
+
+
+def delivered(entry, now):
+    entry['sent'] += 1
+    entry['last_sent'] = now
+    entry['pending'] = False
+    if entry['sent'] == ESCALATE_AFTER and not dry():
+        notify(entry['text'])
+
+
+def tick(state):
+    now = time.time()
+    found, handle = problems()
+    ready = found.pop('dispatcher:ready', None)
+    seen = state.setdefault('seen', {})
+    receipt = collect.watchdog_state(config.WATCHDOG_RECEIPT)
+    # Reset unverified counts so queued messages cannot trigger an escalation.
+    if not state.get('counts_deliveries'):
+        for key, entry in seen.items():
+            if not key.startswith('dispatcher:'):
+                entry.update(sent=0, last_sent=0, pending=False)
+        state['counts_deliveries'] = True
+    for key in list(seen):
+        if key not in found:
+            del seen[key]
+    for key, (kind, text) in found.items():
+        entry = seen.setdefault(key, {'first': now - (10 ** 6 if dry() else 0), 'sent': 0, 'last_sent': 0})
+        if entry.get('text') != text:
+            entry.update(text=text, sent=0, last_sent=0, pending=False)
+        if entry.get('pending') and receipt.get(key) == entry['queued_at']:
+            delivered(entry, now)
+        if now - entry['first'] < GRACE_S[kind] or now - entry['last_sent'] < RESEND_S:
+            continue
+        if key.startswith('dispatcher:'):
+            # A missing or ambiguous dispatcher cannot acknowledge its own outage.
+            delivered(entry, now)
+        elif not entry.get('pending'):
+            entry['pending'] = True
+            entry['queued_at'] = now
+    if 'dispatcher:gone' in seen and now - seen['dispatcher:gone']['first'] >= GRACE_S['idle']:
+        heal_dispatcher(state, found)
+    state['checked_at'] = time.time()
+    state['checked'] = time.strftime('%Y-%m-%d %H:%M')
+    pending = [e for e in seen.values() if e.get('pending')]
+    available = not dry() and not autopilot.State().cap_on
+    if dry():
+        for entry in pending:
+            print(time.strftime('%H:%M'), 'would send:', entry['text'], flush=True)
+    elif ready and handle and available:
+        try:
+            # Tracker calls may have taken time. Recheck before writing to a terminal.
+            if dispatcher_problems()[1] == handle:
+                body = ' | '.join(e['text'] for e in pending) or ready[1]
+                result = orca.send(handle, 'WATCHDOG (automatic, facts from Orca): ' + body)
+                if not result.get('accepted'):
+                    raise orca.OrcaError('dispatcher input acceptance unconfirmed')
+                for entry in pending:
+                    delivered(entry, now)
+        except orca.OrcaError as error:
+            print(time.strftime('%H:%M'), 'send to the dispatcher failed:', error, flush=True)
+    state['wake_waiter'] = available and any(e.get('pending') for e in pending)
+    state['alerts'] = [e['text'] for e in seen.values() if e['sent'] >= ESCALATE_AFTER]
+    return state
+
+
+def keep_playbook():
+    """Rebuild PLAYBOOK.md when a source changed. A build error is printed; the old playbook stays."""
+    try:
+        if build.ensure():
+            print(time.strftime('%H:%M'), 'playbook rebuilt: a source changed', flush=True)
+    except build.BuildError as error:
+        print(time.strftime('%H:%M'), 'playbook not rebuilt:', error, flush=True)
+
+
+def run_autopilot():
+    try:
+        for line in autopilot.tick(apply=not dry()):
+            print(time.strftime('%H:%M'), 'autopilot:', line, flush=True)
+    except Exception:  # the watchdog must outlive any autopilot bug
+        print(time.strftime('%H:%M'), 'autopilot failed:\n' + traceback.format_exc(), flush=True)
+
+
+def save(state):
+    atomic.write_json(config.WATCHDOG_STATE, state, indent=1)
+
+
+def code_stamp():
+    here = os.path.dirname(os.path.realpath(__file__))
+    return max(os.path.getmtime(f) for f in [os.path.realpath(__file__), f'{here}/autopilot', *glob.glob(f'{here}/lib/*.py')])
+
+
+def main():
+    if '--with-dispatcher' in sys.argv:
+        sys.argv.remove('--with-dispatcher')
+        if dry() or '--panel' not in sys.argv or not restart_dispatcher():
+            sys.exit('Could not start a unique dispatcher. Check the home workspace.')
+    try:
+        state = json.load(open(config.WATCHDOG_STATE))
+    except (FileNotFoundError, json.JSONDecodeError):
+        state = {}
+    started = code_stamp()
+    while True:
+        run_autopilot()
+        state = tick(state)
+        if not dry():
+            keep_playbook()
+            state["panel"] = "--panel" in sys.argv
+            if not state["panel"]:
+                keep_dashboard_up()
+            save(state)
+        if '--once' in sys.argv:
+            print(json.dumps({k: v.get('text') for k, v in state['seen'].items()}, indent=1))
+            return
+        for _ in range(POLL_S):
+            time.sleep(1)
+            if code_stamp() != started:
+                print(time.strftime('%H:%M'), 'watchdog code changed: reloading', flush=True)
+                proc.exec_self(os.path.realpath(__file__), sys.argv[1:])
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        print('\nwatchdog stopped.')

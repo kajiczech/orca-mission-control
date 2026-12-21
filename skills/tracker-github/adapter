@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""tracker-github adapter (reference/areas.md): describe | issues <label or *> | set-status <#n> <state>."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import github_lib  # noqa: E402
+
+
+def main():
+    settings = json.loads(os.environ.get('MC_SETTINGS') or '{}')
+    repo = json.loads(os.environ.get('MC_REPO') or 'null')
+    if not repo:
+        sys.exit('tracker-github: no repo; name the project repo in WORKFLOW.md (repo:)')
+    command, args = sys.argv[1], sys.argv[2:]
+    if command == 'describe':
+        out = github_lib.describe(repo)
+    elif command == 'issues':
+        out = github_lib.issues(args[0] if args else '*', repo, settings)
+    elif command == 'set-status':
+        out = github_lib.set_status(args[0], args[1], repo, settings)
+    else:
+        sys.exit(f'unknown command {command}')
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    main()

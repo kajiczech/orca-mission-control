@@ -1,0 +1,22 @@
+{
+ "github": "acme/mono",
+ "files": {
+  ".github/CODEOWNERS": "/apps/web/ @acme/web\n/apps/api/ @acme/api bob\n",
+  "AGENTS.md": "root rules",
+  "apps/web/AGENTS.md": "web rules",
+  "apps/api/AGENTS.md": "api rules",
+  "package.json": {
+   "scripts": {
+    "test": "nx run-many -t test",
+    "lint": "nx run-many -t lint"
+   }
+  },
+  ".claude/skills/release-web/SKILL.md": "---\nname: release-web\n---\n"
+ },
+ "commits": [
+  "WEB-4 header",
+  "API-9 limits",
+  "WEB-5 footer"
+ ],
+ "gh": {}
+}

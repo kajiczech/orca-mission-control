@@ -1,0 +1,49 @@
+{
+ "local": [
+  {
+   "key": "hash_refs",
+   "value": 3
+  },
+  {
+   "key": "deploy_workflow",
+   "value": {
+    "file": ".github/workflows/deploy.yml",
+    "environments": [
+     "production"
+    ]
+   }
+  }
+ ],
+ "github": [
+  {
+   "key": "environment",
+   "value": {
+    "name": "production",
+    "reviewers": [
+     "carol"
+    ]
+   }
+  },
+  {
+   "key": "approver",
+   "value": {
+    "login": "bob",
+    "prs": 2,
+    "bot": false
+   }
+  },
+  {
+   "key": "required_approvals",
+   "value": 2
+  },
+  {
+   "key": "merged_without_approval",
+   "value": 1
+  }
+ ],
+ "absent": {
+  "local": [
+   "tracker_keys"
+  ]
+ }
+}

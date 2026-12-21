@@ -1,0 +1,55 @@
+{
+ "local": [
+  {
+   "key": "github",
+   "value": "acme/shop"
+  },
+  {
+   "key": "tracker_keys",
+   "value": [
+    {
+     "prefix": "SHOP",
+     "commits": 3
+    }
+   ]
+  },
+  {
+   "key": "workflow",
+   "value": {
+    "file": ".github/workflows/ci.yml",
+    "jobs": [
+     "test"
+    ]
+   }
+  }
+ ],
+ "github": [
+  {
+   "key": "approver",
+   "value": {
+    "login": "review-bot[bot]",
+    "prs": 3,
+    "bot": true
+   }
+  },
+  {
+   "key": "labels_in_use",
+   "value": {
+    "self-approve": 2
+   }
+  },
+  {
+   "key": "merged_without_approval",
+   "value": 0
+  },
+  {
+   "key": "merge_queue",
+   "value": false
+  }
+ ],
+ "absent": {
+  "local": [
+   "hash_refs"
+  ]
+ }
+}

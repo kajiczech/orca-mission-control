@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""bugs-sentry adapter (reference/areas.md), read only.
+
+  adapter rank [--top N]    READ: JSON list of the top N (default 10) unresolved issues the brain has not handled
+
+Settings (MC_SETTINGS): org, projects (Sentry project slugs), environment (default production), weights,
+infra_pattern, state_file (relative to the home; "filed" and "ignored" maps of short ids, written by the agents),
+key_item (the keychain item of the Sentry token, read by bin/sentry-api)."""
+import json
+import os
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PLUGIN = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(PLUGIN, 'bin'))
+sys.path.insert(0, HERE)
+import bugs_lib  # noqa: E402
+from lib import proc  # noqa: E402
+
+
+def issues(settings, project):
+    query = urllib.parse.quote('is:unresolved !level:info')
+    path = (f"/api/0/projects/{settings['org']}/{project}/issues/?query={query}"
+            f"&environment={settings.get('environment', 'production')}&statsPeriod=14d&sort=freq&limit=100")
+    out = proc.run([sys.executable, f'{PLUGIN}/bin/sentry-api', path], timeout=60)
+    if out.returncode:
+        raise SystemExit(f'bugs-sentry: {project}: {out.stderr.strip()[:200]}')
+    return json.loads(out.stdout or '[]')
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] != 'rank':
+        sys.exit(__doc__)
+    top = int(args[args.index('--top') + 1]) if '--top' in args else 10
+    settings = json.loads(os.environ.get('MC_SETTINGS') or '{}')
+    home = os.environ.get('MISSION_CONTROL_HOME') or os.path.expanduser('~/mission-control')
+    state_file = os.path.join(home, settings['state_file']) if settings.get('state_file') else None
+    state = json.load(open(state_file)) if state_file and os.path.isfile(state_file) else {}
+    handled = set(state.get('filed', {})) | set(state.get('ignored', {}))
+    found = {project: issues(settings, project) for project in settings.get('projects') or []}
+    print(json.dumps(bugs_lib.rank(found, settings, handled, top)))
+
+
+if __name__ == '__main__':
+    main()

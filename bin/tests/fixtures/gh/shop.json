@@ -1,0 +1,1085 @@
+{
+ "api repos/acme/shop": {
+  "default_branch": "main",
+  "allow_merge_commit": false,
+  "allow_squash_merge": true,
+  "allow_rebase_merge": false
+ },
+ "api repos/acme/shop/rulesets": [
+  {
+   "id": 7,
+   "name": "main rules"
+  }
+ ],
+ "api repos/acme/shop/rulesets/7": {
+  "name": "main rules",
+  "rules": [
+   {
+    "type": "required_status_checks",
+    "parameters": {
+     "required_status_checks": [
+      {
+       "context": "test"
+      },
+      {
+       "context": "lint"
+      }
+     ]
+    }
+   },
+   {
+    "type": "pull_request",
+    "parameters": {
+     "required_approving_review_count": 1
+    }
+   },
+   {
+    "type": "merge_queue",
+    "parameters": {}
+   }
+  ]
+ },
+ "api repos/acme/shop/branches/main/protection": {
+  "required_status_checks": {
+   "contexts": [
+    "test",
+    "build"
+   ]
+  },
+  "required_pull_request_reviews": {
+   "required_approving_review_count": 1
+  }
+ },
+ "api graphql -f query=query($o: String!, $r: String!, $b: String!) { repository(owner: $o, name: $r) { mergeQueue(branch: $b) { url } } } -f o=acme -f r=shop -f b=main": {
+  "data": {
+   "repository": {
+    "mergeQueue": null
+   }
+  }
+ },
+ "pr list --repo acme/shop --state merged --limit 50 --json number,title,headRefName,labels,reviews,author": [
+  {
+   "number": 1,
+   "title": "feat(cart): step 1",
+   "headRefName": "alice/shop-1-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    },
+    {
+     "author": {
+      "login": "bob"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 2,
+   "title": "feat(cart): step 2",
+   "headRefName": "alice/shop-2-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 3,
+   "title": "feat(cart): step 3",
+   "headRefName": "alice/shop-3-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 4,
+   "title": "feat(cart): step 4",
+   "headRefName": "alice/shop-4-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 5,
+   "title": "feat(cart): step 5",
+   "headRefName": "alice/shop-5-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": []
+  },
+  {
+   "number": 6,
+   "title": "feat(cart): step 6",
+   "headRefName": "alice/shop-6-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 7,
+   "title": "feat(cart): step 7",
+   "headRefName": "alice/shop-7-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 8,
+   "title": "feat(cart): step 8",
+   "headRefName": "alice/shop-8-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 9,
+   "title": "feat(cart): step 9",
+   "headRefName": "alice/shop-9-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 10,
+   "title": "feat(cart): step 10",
+   "headRefName": "alice/shop-10-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": []
+  },
+  {
+   "number": 11,
+   "title": "feat(cart): step 11",
+   "headRefName": "alice/shop-11-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 12,
+   "title": "feat(cart): step 12",
+   "headRefName": "alice/shop-12-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 13,
+   "title": "feat(cart): step 13",
+   "headRefName": "alice/shop-13-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 14,
+   "title": "feat(cart): step 14",
+   "headRefName": "alice/shop-14-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 15,
+   "title": "feat(cart): step 15",
+   "headRefName": "alice/shop-15-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": []
+  },
+  {
+   "number": 16,
+   "title": "feat(cart): step 16",
+   "headRefName": "alice/shop-16-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 17,
+   "title": "feat(cart): step 17",
+   "headRefName": "alice/shop-17-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 18,
+   "title": "feat(cart): step 18",
+   "headRefName": "alice/shop-18-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 19,
+   "title": "feat(cart): step 19",
+   "headRefName": "alice/shop-19-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 20,
+   "title": "feat(cart): step 20",
+   "headRefName": "alice/shop-20-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": []
+  },
+  {
+   "number": 21,
+   "title": "feat(cart): step 21",
+   "headRefName": "alice/shop-21-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 22,
+   "title": "feat(cart): step 22",
+   "headRefName": "alice/shop-22-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 23,
+   "title": "feat(cart): step 23",
+   "headRefName": "alice/shop-23-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 24,
+   "title": "feat(cart): step 24",
+   "headRefName": "alice/shop-24-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 25,
+   "title": "feat(cart): step 25",
+   "headRefName": "alice/shop-25-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": []
+  },
+  {
+   "number": 26,
+   "title": "feat(cart): step 26",
+   "headRefName": "alice/shop-26-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 27,
+   "title": "feat(cart): step 27",
+   "headRefName": "alice/shop-27-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 28,
+   "title": "feat(cart): step 28",
+   "headRefName": "alice/shop-28-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 29,
+   "title": "feat(cart): step 29",
+   "headRefName": "alice/shop-29-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 30,
+   "title": "feat(cart): step 30",
+   "headRefName": "alice/shop-30-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": []
+  },
+  {
+   "number": 31,
+   "title": "feat(cart): step 31",
+   "headRefName": "alice/shop-31-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 32,
+   "title": "feat(cart): step 32",
+   "headRefName": "alice/shop-32-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 33,
+   "title": "feat(cart): step 33",
+   "headRefName": "alice/shop-33-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 34,
+   "title": "feat(cart): step 34",
+   "headRefName": "alice/shop-34-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 35,
+   "title": "feat(cart): step 35",
+   "headRefName": "alice/shop-35-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": []
+  },
+  {
+   "number": 36,
+   "title": "feat(cart): step 36",
+   "headRefName": "alice/shop-36-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 37,
+   "title": "feat(cart): step 37",
+   "headRefName": "alice/shop-37-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 38,
+   "title": "feat(cart): step 38",
+   "headRefName": "alice/shop-38-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 39,
+   "title": "feat(cart): step 39",
+   "headRefName": "alice/shop-39-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 40,
+   "title": "feat(cart): step 40",
+   "headRefName": "alice/shop-40-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": []
+  },
+  {
+   "number": 41,
+   "title": "feat(cart): step 41",
+   "headRefName": "alice/shop-41-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 42,
+   "title": "feat(cart): step 42",
+   "headRefName": "alice/shop-42-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 43,
+   "title": "feat(cart): step 43",
+   "headRefName": "alice/shop-43-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 44,
+   "title": "feat(cart): step 44",
+   "headRefName": "alice/shop-44-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 45,
+   "title": "feat(cart): step 45",
+   "headRefName": "alice/shop-45-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": []
+  },
+  {
+   "number": 46,
+   "title": "feat(cart): step 46",
+   "headRefName": "alice/shop-46-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 47,
+   "title": "feat(cart): step 47",
+   "headRefName": "alice/shop-47-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 48,
+   "title": "feat(cart): step 48",
+   "headRefName": "alice/shop-48-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 49,
+   "title": "feat(cart): step 49",
+   "headRefName": "alice/shop-49-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [
+    {
+     "name": "frontend"
+    }
+   ],
+   "reviews": [
+    {
+     "author": {
+      "login": "review-bot"
+     },
+     "state": "APPROVED"
+    }
+   ]
+  },
+  {
+   "number": 50,
+   "title": "feat(cart): step 50",
+   "headRefName": "alice/shop-50-cart",
+   "author": {
+    "login": "alice"
+   },
+   "labels": [],
+   "reviews": []
+  }
+ ],
+ "run list --repo acme/shop --limit 30 --json name,event,conclusion,headBranch,createdAt": [
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "CI",
+   "conclusion": "success"
+  },
+  {
+   "name": "Deploy",
+   "conclusion": "failure"
+  },
+  {
+   "name": "Deploy",
+   "conclusion": "failure"
+  }
+ ],
+ "pr list --repo acme/shop --author @me --state all --limit 30 --json number,title,headRefName": [
+  {
+   "number": 3,
+   "title": "feat(cart): totals",
+   "headRefName": "alice/shop-3-totals"
+  }
+ ],
+ "search prs --reviewed-by=@me --repo acme/shop --limit 30 --json number,title": [
+  {
+   "number": 9,
+   "title": "x"
+  }
+ ],
+ "api repos/acme/shop/environments?per_page=100": {
+  "environments": [
+   {
+    "name": "production",
+    "protection_rules": [
+     {
+      "type": "required_reviewers",
+      "reviewers": [
+       {
+        "type": "User",
+        "reviewer": {
+         "login": "alice"
+        }
+       },
+       {
+        "type": "Team",
+        "reviewer": {
+         "slug": "ops"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "staging",
+    "protection_rules": []
+   }
+  ]
+ },
+ "api users/review-bot[bot]": {
+  "login": "review-bot[bot]",
+  "type": "Bot"
+ }
+}

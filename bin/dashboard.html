@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission Control</title>
+<link rel="stylesheet" href="dashboard.css">
+<script type="module" src="/ui/start.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)"/><path d="M5 11a7 7 0 0 1 11-5M19 13a7 7 0 0 1-11 5"/></svg></div>
+    <h1>Mission Control</h1>
+    <nav class="views" aria-label="Main views"><a href="#" data-view="projects">Projects</a><a href="#" data-view="reviews" id="nav-reviews">Reviews <span id="revcount" class="tc warn"></span></a><a href="#" data-view="releases" id="nav-releases">Releases</a><a href="#" data-view="history">History</a></nav>
+    <span id="mode" class="pill p-mute" style="display:none"></span>
+    <div class="updated"><span class="dot" id="dot"></span><span id="updated"><span class="spin" aria-hidden="true"></span>loading…</span></div>
+  </header>
+  <div class="err" id="dry">Preview · You can browse projects and reviews. Replies, approvals and deployments are disabled.</div>
+  <div class="err" id="err"></div>
+  <div class="err" id="cap"></div>
+  <div class="stats" id="stats"></div>
+  <section><h2>Needs you</h2><div id="needs" class="needs"></div></section>
+  <nav id="tabs" class="tabs" aria-label="Projects">
+    <div class="switcher"><div class="tablist"></div><select aria-label="Select project"></select></div>
+    <div class="project-ref"></div>
+  </nav>
+  <div id="projects"></div>
+  <section id="history" style="display:none"><h2>Finished work</h2><div id="histlist"></div></section>
+  <section id="reviews" style="display:none">
+    <div class="review-heading">
+      <h2>Team reviews</h2>
+      <button id="check-reviews" type="button" disabled aria-describedby="check-status">Check for updates</button>
+      <span class="muted" id="check-status" role="status"></span>
+    </div>
+    <div id="revlist"></div>
+  </section>
+  <section id="releases" style="display:none"><div class="relhead"><h2 style="margin:0">Production releases</h2><button class="jump">Rollback ↓</button></div><div id="rellist"></div><h2 id="rollback-title" style="margin-top:22px">Rollback</h2><div id="rollback"></div></section>
+  <section id="actions-sec"><h2>Actions</h2><div class="m" style="margin-bottom:6px">Every write Mission Control made outside this machine, newest first, with how to undo it.</div><div id="actions"></div></section>
+  <section><h2>Services and ports</h2><div id="services"></div></section>
+</div>
+</body>
+</html>

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Demo mode: a sample home with one item at each step, in a dry run, and its dashboard.
+Usage: bin/mc-demo [<home>] [--port 8790] [--no-serve]
+Default home: a new temp folder. The dashboard runs with MC_DRY=1; open the printed URL in an Orca browser tab
+(`orca tab create --url <url>`). Stop it with Ctrl-C."""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import build, demo, proc  # noqa: E402
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    port = int(sys.argv[sys.argv.index('--port') + 1]) if '--port' in sys.argv else 8790
+    args = [a for a in args if a != str(port)]
+    home = demo.make(args[0] if args else os.path.join(tempfile.mkdtemp(prefix='mc-demo-'), 'home'), port)
+    os.environ.update(MISSION_CONTROL_HOME=home, MC_DRY='1')
+    build.build(home)
+    print(f'demo home: {home}')
+    if '--no-serve' in sys.argv:
+        return
+    print(f'dashboard: http://127.0.0.1:{port}  (open it in an Orca tab: orca tab create --url http://127.0.0.1:{port})', flush=True)
+    proc.exec_self(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'dashboard'), ['--port', str(port)])
+
+
+if __name__ == '__main__':
+    main()

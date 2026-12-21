@@ -1,0 +1,93 @@
+{
+ "github": "acme/api",
+ "files": {
+  ".github/workflows/deploy.yml": "name: Deploy\non: push\njobs:\n  prod:\n    environment: production\n    runs-on: ubuntu-latest\n",
+  ".github/ISSUE_TEMPLATE/bug.md": "## Bug\n"
+ },
+ "commits": [
+  "Fix login (#12)",
+  "Add rate limit (#15)",
+  "Docs (#16)"
+ ],
+ "gh": {
+  "environments": [
+   {
+    "name": "production",
+    "protection_rules": [
+     {
+      "type": "required_reviewers",
+      "reviewers": [
+       {
+        "type": "User",
+        "reviewer": {
+         "login": "carol"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "staging",
+    "protection_rules": []
+   }
+  ],
+  "protection": {
+   "required_pull_request_reviews": {
+    "required_approving_review_count": 2
+   }
+  },
+  "merged": [
+   {
+    "number": 12,
+    "title": "Fix login",
+    "headRefName": "fix-login",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [],
+    "reviews": [
+     {
+      "author": {
+       "login": "bob"
+      },
+      "state": "APPROVED"
+     },
+     {
+      "author": {
+       "login": "carol"
+      },
+      "state": "APPROVED"
+     }
+    ]
+   },
+   {
+    "number": 15,
+    "title": "Add rate limit",
+    "headRefName": "rate-limit",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [],
+    "reviews": [
+     {
+      "author": {
+       "login": "bob"
+      },
+      "state": "APPROVED"
+     }
+    ]
+   },
+   {
+    "number": 16,
+    "title": "Docs",
+    "headRefName": "docs",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [],
+    "reviews": []
+   }
+  ]
+ }
+}

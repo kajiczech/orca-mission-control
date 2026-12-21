@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Create the Mission Control home and make every personal file in it git-ignored, before anything else is written.
+Usage: bin/mc-ignore-check [<home>]   (default $MISSION_CONTROL_HOME or ~/mission-control)
+Inside a git repo, the entries go into that repo's .git/info/exclude (never into a shared .gitignore); any other home
+gets its own .gitignore. Exit 1 when `git check-ignore` does not confirm every entry."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import ignore  # noqa: E402
+
+
+def main():
+    home = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('MISSION_CONTROL_HOME') or os.path.expanduser('~/mission-control')
+    problems = ignore.ensure(home)
+    for line in problems:
+        print(f'mc-ignore-check: {line}', file=sys.stderr)
+    if not problems:
+        print(f'ignored: every personal file in {os.path.realpath(home)}')
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == '__main__':
+    main()

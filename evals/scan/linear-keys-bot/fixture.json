@@ -1,0 +1,78 @@
+{
+ "github": "acme/shop",
+ "files": {
+  ".github/workflows/ci.yml": "name: CI\non: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+ },
+ "commits": [
+  "SHOP-1 add cart",
+  "SHOP-2 checkout",
+  "SHOP-3 totals",
+  "chore: deps"
+ ],
+ "gh": {
+  "merged": [
+   {
+    "number": 1,
+    "title": "feat(cart): [SHOP-1] add cart",
+    "headRefName": "alice/shop-1-cart",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [
+     {
+      "name": "self-approve"
+     }
+    ],
+    "reviews": [
+     {
+      "author": {
+       "login": "review-bot"
+      },
+      "state": "APPROVED"
+     }
+    ]
+   },
+   {
+    "number": 2,
+    "title": "feat(checkout): [SHOP-2] checkout",
+    "headRefName": "alice/shop-2-checkout",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [],
+    "reviews": [
+     {
+      "author": {
+       "login": "review-bot"
+      },
+      "state": "APPROVED"
+     }
+    ]
+   },
+   {
+    "number": 3,
+    "title": "fix(cart): [SHOP-3] totals",
+    "headRefName": "alice/shop-3-totals",
+    "author": {
+     "login": "alice"
+    },
+    "labels": [
+     {
+      "name": "self-approve"
+     }
+    ],
+    "reviews": [
+     {
+      "author": {
+       "login": "review-bot"
+      },
+      "state": "APPROVED"
+     }
+    ]
+   }
+  ],
+  "bots": [
+   "review-bot"
+  ]
+ }
+}

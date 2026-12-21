@@ -1,0 +1,42 @@
+{
+ "github": "acme/tool",
+ "base": "trunk",
+ "files": {
+  "Makefile": "test:\n\tpytest\nlint:\n\truff .\n"
+ },
+ "commits": [
+  "update readme",
+  "chore: bump deps",
+  "refactor the parser"
+ ],
+ "gh": {
+  "merge_queue": true,
+  "rulesets": [
+   {
+    "id": 3,
+    "name": "trunk",
+    "rules": [
+     {
+      "type": "required_status_checks",
+      "parameters": {
+       "required_status_checks": [
+        {
+         "context": "test"
+        },
+        {
+         "context": "build"
+        }
+       ]
+      }
+     },
+     {
+      "type": "pull_request",
+      "parameters": {
+       "required_approving_review_count": 1
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Find and remove finished worktrees of every repo in config.toml (with their dependencies, build output and caches).
+
+Usage:
+  bin/cleanup                 report only (default): every worktree, its PR state, size, and whether it is safe to remove
+  bin/cleanup --apply         remove the SAFE worktrees that Mission Control owns (named on a board, or an Orca
+                              comment that starts with "mission-control")
+  bin/cleanup --apply-all     remove every SAFE worktree, also ones Mission Control does not own (only after the owner says yes)
+  bin/cleanup --ports         report the local dev servers; with --apply stop the STALE ones (free unused ports)
+
+SAFE means: no uncommitted or untracked change (submodules included), no commit that is missing from the remote,
+and the branch's PR is MERGED or CLOSED (or the branch is already inside the base branch). Anything else is kept.
+Removing a worktree deletes the whole folder and the local branch when its PR merged.
+Also releases the terminals of finished workers.
+
+Ports: lists local dev servers that listen on a TCP port. STALE = started more than 6 hours ago and not in a
+worktree with a running worker or an item in MANUAL_TEST or OWNER_TRY; a server whose folder is gone
+or in an Orca recovery copy is STALE at any age. --apply stops STALE servers by PID (SIGTERM; never pkill).
+When Orca cannot be read, no server is stopped: an unknown worker must not lose its server.
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import config, machine, orca, phases, proc, projects, snapshot  # noqa: E402
+
+OWNER_COMMENT = 'mission-control'
+
+
+def pull_requests(repo):
+    out = proc.check(['gh', 'pr', 'list', '--repo', repo.github, '--author', '@me', '--state', 'all',
+                      '--limit', '500', '--json', 'headRefName,state,number,headRefOid'], timeout=120)
+    by_branch = {}
+    for pr in json.loads(out or '[]'):
+        by_branch.setdefault(pr['headRefName'], pr)
+    return by_branch
+
+
+def owned_paths(board_texts, orca_rows, repos):
+    """Workspaces Mission Control owns: paths under a workspaces root named on a board, workspace names after `::`,
+    branches in parentheses (as `<root>/<branch with / as ->`), and Orca rows with an owner comment."""
+    paths = set()
+    roots = [r.workspaces_root.rstrip('/') for r in repos]
+    for text in board_texts:
+        for root in roots:
+            paths.update(p.rstrip('/') for p in re.findall(re.escape(root) + r'/[^\s|),]+', text))
+        names = set(re.findall(r'::([\w.-]+)', text)) | {b.replace('/', '-') for b in re.findall(r'\(([\w.-]+/[\w./-]+)\)', text)}
+        paths.update(f'{root}/{name}' for root in roots for name in names)
+    paths.update(row['path'] for row in orca_rows if (row.get('comment') or '').startswith(OWNER_COMMENT))
+    return paths
+
+
+def in_flight(path, boards):
+    """True when a board row names this workspace and its phase is not DONE (a fresh branch is 'inside the base'
+    but not finished)."""
+    name = os.path.basename(path.rstrip('/'))
+    for board in boards:
+        for item in board.items:
+            if name in ' '.join(str(v) for v in item.values()) and phases.parse(item.get('Phase'))['phase'] != 'DONE':
+                return True
+    return False
+
+
+def size_gb(path):
+    out = proc.run(['du', '-sk', path], timeout=300).stdout.split()
+    return round(int(out[0]) / 1048576, 1) if out else 0.0
+
+
+def remove(row, prs, known_to_orca, repo):
+    path, branch = row['path'], row.get('branch')
+    try:
+        if path in known_to_orca:
+            orca.worktree_rm(path)
+        else:
+            proc.check(['git', 'worktree', 'remove', '--force', '--force', path], cwd=repo.checkout, timeout=300)
+    except proc.CommandFailed as error:
+        machine.git('worktree', 'prune', cwd=repo.checkout)
+        if os.path.isdir(path):
+            return f'FAILED: {str(error)[:200]}'
+    pr = prs.get(branch or '')
+    if branch and pr and pr['state'] == 'MERGED':
+        machine.delete_branch(branch, repo.checkout)
+    return 'removed'
+
+
+def release_finished_workers(snap):
+    if snap.failed('workers:'):
+        raise SystemExit('cleanup: Orca worker list is unavailable; not releasing or stopping anything')
+    released = 0
+    for records in snap.workers.values():
+        for w in records:
+            if w['status'] == 'completed' and w['release'] == 'not_requested' and not w['retained']:
+                try:
+                    orca.worker_release(w['id'])
+                    released += 1
+                except orca.OrcaError:
+                    pass
+    return released
+
+
+def ports_report(apply, snap):
+    if apply and snap.failed('workers:', 'worktrees'):
+        print('\nOrca is unavailable: report only, no server is stopped.')
+        apply = False
+    protected = snap.protected_paths()
+    print('\nLocal dev servers:')
+    for server in sorted(machine.listening_servers(), key=lambda s: -s['age_s']):
+        state, why = machine.server_verdict(server, protected)
+        action = f" -> {machine.stop_server(server)}" if apply and state == 'STALE' else ''
+        print(f"{state:5} port {','.join(server['ports']):12} pid {server['pid']:<6} {server['age_s'] // 3600:>4} h  "
+              f"{server['cwd'][-60:]:60}  {why}{action}")
+
+
+def main():
+    cfg = config.load()
+    all_projects = projects.all_projects()
+    snap = snapshot.Snapshot(all_projects)
+    if '--ports' in sys.argv:
+        ports_report('--apply' in sys.argv, snap)
+        return
+    apply_owned = '--apply' in sys.argv
+    apply_all = '--apply-all' in sys.argv
+    orca_rows = orca.worktrees()
+    boards = [p.board for p in all_projects]
+    owned = owned_paths([b.text for b in boards], orca_rows, cfg.repos)
+    known = {row['path'] for row in orca_rows}
+    total_safe = 0.0
+    for repo in cfg.repos:
+        machine.git('fetch', '--quiet', 'origin', repo.base, cwd=repo.checkout, timeout=120)
+        prs = pull_requests(repo)
+        rows = []
+        for row in machine.git_worktrees(repo.checkout):
+            state, why = machine.safe_verdict(row['path'], row.get('branch'), prs.get(row.get('branch') or ''), repo.base)
+            mine = any(row['path'] == p or p.startswith(row['path'] + '/') for p in owned)
+            size = size_gb(row['path']) if state == 'SAFE' and os.path.isdir(row['path']) else 0.0
+            rows.append((state, mine, size, row, why))
+        print(f'{repo.id} ({repo.github}):')
+        for state, mine, size, row, why in sorted(rows, key=lambda r: (r[0], -r[2])):
+            action = ''
+            if state == 'SAFE' and mine and not apply_all and in_flight(row['path'], boards):
+                why += ' (board row still in flight: kept)'
+            elif state == 'SAFE' and (apply_all or (apply_owned and mine)):
+                action = ' -> ' + remove(row, prs, known, repo)
+            if state == 'SAFE':
+                total_safe += size
+            tag = 'owned' if mine else 'other'
+            print(f"{state:4} {(f'{size:5.1f} GB' if size else '        '):8}  {tag:6}  {os.path.basename(row['path']):48} {why}{action}")
+    print(f'\nSAFE to remove: {total_safe:.1f} GB')
+    if apply_owned or apply_all:
+        print(f'released finished worker terminals: {release_finished_workers(snap)}')
+    ports_report(apply_owned or apply_all, snap)
+
+
+if __name__ == '__main__':
+    main()

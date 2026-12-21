@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""tracker-files adapter (reference/areas.md): describe | issues <project or *> | set-status <key> <state>.
+A broken issue file is skipped with one line on stderr; the other issues are still listed."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import files_lib  # noqa: E402
+
+
+def main():
+    repo = json.loads(os.environ.get('MC_REPO') or 'null')
+    if not repo:
+        sys.exit('tracker-files: no repo; name the project repo in WORKFLOW.md (repo:)')
+    home = os.environ.get('MISSION_CONTROL_HOME') or os.path.expanduser('~/mission-control')
+    command, args = sys.argv[1], sys.argv[2:]
+    if command == 'describe':
+        out = files_lib.describe(repo, home)
+    elif command == 'issues':
+        out, errors = files_lib.issues(args[0] if args else '*', repo, home)
+        for error in errors:
+            print(f'tracker-files: {error}', file=sys.stderr)
+    elif command == 'set-status':
+        out = files_lib.set_status(args[0], args[1], repo, home)
+    else:
+        sys.exit(f'unknown command {command}')
+    print(json.dumps(out))
+
+
+if __name__ == '__main__':
+    main()

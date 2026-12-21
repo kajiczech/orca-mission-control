@@ -1,0 +1,61 @@
+{
+ "local": [
+  {
+   "key": "codeowners",
+   "value": [
+    {
+     "path": "/apps/web/",
+     "owners": [
+      "@acme/web"
+     ]
+    },
+    {
+     "path": "/apps/api/",
+     "owners": [
+      "@acme/api",
+      "bob"
+     ]
+    }
+   ]
+  },
+  {
+   "key": "agent_rules",
+   "value": [
+    "AGENTS.md",
+    "apps/api/AGENTS.md",
+    "apps/web/AGENTS.md"
+   ]
+  },
+  {
+   "key": "repo_skills",
+   "value": [
+    "release-web"
+   ]
+  },
+  {
+   "key": "commands",
+   "value": {
+    "test": "nx run-many -t test"
+   }
+  },
+  {
+   "key": "tracker_keys",
+   "value": [
+    {
+     "prefix": "WEB",
+     "commits": 2
+    },
+    {
+     "prefix": "API",
+     "commits": 1
+    }
+   ]
+  }
+ ],
+ "github": [
+  {
+   "key": "merge_queue",
+   "value": false
+  }
+ ]
+}

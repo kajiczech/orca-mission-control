@@ -1,0 +1,627 @@
+#!/usr/bin/env python3
+"""Local Mission Control dashboard: what runs, what waits for the owner. Data from lib/collect.py (tracker, Orca,
+GitHub, boards).
+
+Usage: bin/dashboard [--port <port>]   then open http://127.0.0.1:<port> in an Orca tab of the home workspace.
+The port defaults to config.toml [home] dashboard_port.
+The page is bin/dashboard.html (fetches /api every 15 s). Binds to 127.0.0.1 only. Refreshes the data at most every 20 s.
+Restarts itself in place when its code (this file, bin/lib) changes.
+"""
+import base64
+import io
+import traceback
+import glob
+import html
+import os
+import re
+import sys
+import urllib.parse
+import http.server
+import json
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from lib import areas, build, collect, config, orca, panel, proc, projects, review_intake  # noqa: E402
+
+HOME = config.HOME
+CACHE_S = 30  # GitHub allows 5,000 calls an hour; a rebuild costs dozens
+_cache = {'at': 0.0, 'data': None}
+_lock = threading.Lock()
+_loaded = threading.Event()
+# A slow collection may already have read needs.jsonl when a reply arrives.
+_closed_since_refresh = set()
+
+
+def remove_closed(payload):
+    payload['needs'] = [n for n in payload.get('needs', [])
+                        if (n.get('project') or '', tuple(n['ids'])) not in _closed_since_refresh]
+
+
+def known_workspaces():
+    try:
+        return {row.get('path') for row in orca.worktrees() if row.get('path')}
+    except orca.OrcaError:
+        return set()
+
+
+def focus_workspace(path):
+    # Switch to the workspace's first terminal; opening a file left an AGENTS.md tab behind on every click.
+    try:
+        terminals = orca.call('terminal', 'list', '--worktree', f'path:{path}').get('terminals') or []
+    except orca.OrcaError:
+        return False
+    return bool(terminals) and orca_ok('terminal', 'switch', '--terminal', terminals[0]['handle'])
+
+
+def preview_url(item):
+    human = item.get('_human') or {}
+    return human.get('url') if human.get('up') is not False else None
+
+
+def open_preview(path, url):
+    # --focus selects a tab inside its workspace. Bring the workspace forward first.
+    focus_workspace(path)
+    workspace = f'path:{path}'
+    try:
+        tabs = orca.call('tab', 'list', '--worktree', workspace).get('tabs') or []
+    except orca.OrcaError:
+        tabs = []
+    # Browsers add a slash to a bare origin. Keep paths, queries and fragments exact.
+    parsed = urllib.parse.urlsplit(url)
+    target = parsed._replace(path=parsed.path or '/').geturl()
+    for tab in tabs:
+        if tab.get('url') in (url, target) and tab.get('browserPageId'):
+            return orca_ok('tab', 'switch', '--worktree', workspace, '--page', tab['browserPageId'], '--focus')
+    return orca_ok('tab', 'create', '--worktree', workspace, '--url', url, '--focus')
+
+
+def orca_ok(*args, timeout=30):
+    try:
+        orca.call(*args, timeout=timeout)
+        return True
+    except orca.OrcaError:
+        return False
+
+
+def rebuild_forever():
+    """Rebuild the data in the background, so a page request never waits for the 15-20 s collect."""
+    while True:
+        started = time.time()
+        try:
+            fresh = collect.collect()
+            with _lock:
+                remove_closed(fresh)
+                _closed_since_refresh.clear()
+                _cache['data'], _cache['at'] = fresh, time.time()
+                _loaded.set()
+                if '--stdio' in sys.argv:
+                    panel.publish(fresh, _cache['at'])
+        except Exception as error:  # one bad source must not stop the refresh loop
+            print(time.strftime('%H:%M'), 'data rebuild failed:', error, flush=True)
+        time.sleep(max(2, CACHE_S - (time.time() - started)))
+
+
+def data():
+    """Both the web and sidebar clients share one background collection, including on startup."""
+    _loaded.wait(timeout=60)
+    with _lock:
+        if _cache['data'] is None:
+            raise TimeoutError('Dashboard is still starting')
+        return _cache['data'], _cache['at']
+
+
+def code_stamp():
+    files = [os.path.realpath(__file__)] + glob.glob(f'{os.path.dirname(os.path.realpath(__file__))}/lib/*.py')
+    return max(os.path.getmtime(f) for f in files)
+
+
+def reload_on_change():
+    """Restart in place when the code changes, so fixes apply without a manual restart."""
+    started = code_stamp()
+    while True:
+        time.sleep(5)
+        if code_stamp() != started:
+            print(time.strftime('%H:%M'), 'dashboard code changed: restarting', flush=True)
+            proc.exec_self(os.path.realpath(__file__), sys.argv[1:])
+
+
+PLAN_PAGE = '''<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title><style>
+:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--code:#f4f4f7;--accent:#7c3aed}
+@media (prefers-color-scheme:dark){:root{--bg:#16161a;--fg:#ececf1;--muted:#9a9aa3;--line:#2c2c33;--code:#202027;--accent:#a78bfa}}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,system-ui,sans-serif;max-width:860px;margin:0 auto;padding:24px 16px 64px}
+a{color:var(--accent)}h1,h2,h3{line-height:1.25}h2{border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:28px}
+code{background:var(--code);padding:1px 5px;border-radius:5px;font-size:13px}pre{background:var(--code);padding:12px;border-radius:10px;overflow:auto}
+pre code{padding:0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid var(--line);padding:5px 9px;vertical-align:top}
+blockquote{border-left:3px solid var(--accent);margin:0;padding-left:12px;color:var(--muted)}.file{color:var(--muted);font-size:12px}.mermaid{background:var(--code);border-radius:10px;padding:12px;margin:12px 0;overflow:auto;text-align:center}
+.agents{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}.agents a{font-size:13px;padding:4px 10px;border-radius:999px;background:var(--code);text-decoration:none}
+</style></head><body><div class=file>{{TITLE}} · <a href="/">back to the dashboard</a></div>{{AGENTS}}<div id=doc>{{MD}}</div>
+<script type="module" src="/ui/plan.js"></script>
+</body></html>'''
+
+
+def find_waiting(releases, key, run_id):
+    """The waiting run of an app the page shows (its latest run or a PR's run), or None."""
+    app = next((a for a in releases if a.get('key') == key), None)
+    if not app:
+        return None
+    runs = [app.get('latest')] + [pr.get('run') for pr in app.get('prs', [])]
+    return next((r for r in runs if r and r['run_id'] == run_id), None)
+
+
+def find_rollback(releases, key, run_id):
+    app = next((a for a in releases if a.get('key') == key), None)
+    return next((h for h in (app or {}).get('history', []) if h['run_id'] == run_id and h['can_rerun']), None)
+
+
+MAX_BODY = 64 * 1024
+
+
+SCRIPTS = frozenset(('/ui/start.js', '/ui/dashboard.js', '/ui/review-check.js', '/ui/markdown.js', '/ui/plan.js', '/ui/return.js',
+                     '/vendor/marked.js', '/vendor/mermaid.min.js'))
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data:; "
+       "connect-src 'self'; frame-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Content-Security-Policy', CSP)
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        super().end_headers()
+
+    def local_host(self):
+        """Only a page of this machine may talk to the dashboard (a DNS-rebinding page sends its own Host)."""
+        host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
+        if host in ('127.0.0.1', 'localhost'):
+            return True
+        self.send_response(403)
+        self.end_headers()
+        return False
+
+    def clicked(self, action):
+        """A click on this dashboard: the custom header (a plain form post from another site cannot send it) and,
+        when the browser sends an Origin, this dashboard's own. Anything else gets 404."""
+        origin = self.headers.get('Origin') or ''
+        if self.headers.get('X-Mission-Control') == action and origin in ('', f"http://{self.headers.get('Host')}"):
+            return True
+        self.send_response(404)
+        self.end_headers()
+        return False
+
+    def json_body(self):
+        """The request's JSON object, or {} when it is missing, too large or not an object."""
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            return {}
+        if not 0 < length <= MAX_BODY:
+            return {}
+        try:
+            body = json.loads(self.rfile.read(length))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def do_GET(self):
+        if not self.local_host():
+            return
+        if self.path.startswith('/open?'):
+            self.open_workspace()
+            return
+        if self.path.startswith('/shot?'):
+            self.show_shot()
+            return
+        if self.path.startswith('/plan?'):
+            self.show_plan()
+            return
+        if self.path.startswith('/sim?'):
+            self.open_simulator()
+            return
+        if self.path.startswith('/testtab?'):
+            self.open_test_tab()
+            return
+        if self.path.startswith('/agent?'):
+            self.open_agent()
+            return
+        route = self.path.split('?', 1)[0]
+        if route not in SCRIPTS and route not in ('/', '/api', '/index.html', '/dashboard.css'):
+            self.send_response(404)
+            self.end_headers()
+            return
+        if route == '/api':
+            try:
+                payload, at = data()
+            except TimeoutError:
+                self.send_error(503, 'Dashboard is still starting')
+                return
+            assets = ['/dashboard.html', '/dashboard.css', *SCRIPTS]
+            version = max(os.stat(f'{config.PLUGIN}/bin{asset}').st_mtime_ns for asset in assets) // 1_000_000
+            response = {**payload, 'at': at, 'version': version}
+            if payload.get('areas', {}).get('team_reviews') == 'on':
+                response['review_check'] = review_intake.current_status()
+            body, kind = json.dumps(response).encode(), 'application/json'
+        else:
+            if route in SCRIPTS:
+                name, kind = route[1:], 'text/javascript; charset=utf-8'
+            elif route == '/dashboard.css':
+                name, kind = 'dashboard.css', 'text/css'
+            else:
+                name, kind = 'dashboard.html', 'text/html; charset=utf-8'
+            with open(f'{config.PLUGIN}/bin/{name}', 'rb') as asset:
+                body = asset.read()
+        self.send_response(200)
+        self.send_header('X-Mission-Control-Home', config.dashboard_id())
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def open_workspace(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        path = (query.get('path') or [''])[0]
+        if path not in known_workspaces():
+            return self.reply(False, b'Unknown or unavailable workspace.')
+        url = next((preview_url(it) for p in data()[0]['projects'] for it in p['items']
+                    if it.get('_path') == path and preview_url(it)), None)
+        ok = open_preview(path, url) if url else focus_workspace(path)
+        self.reply(ok, b'Unknown or unavailable workspace.')
+
+    def open_agent(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        handle = (query.get('terminal') or [''])[0]
+        payload = data()[0]
+        workers = [w for p in payload['projects'] for w in p['workers'] if w.get('tab') == handle]
+        if handle and handle == payload.get('dispatcher'):
+            workers = [{'path': HOME}]
+        ok = bool(workers)
+        if ok:
+            path = workers[0].get('path')
+            if path in known_workspaces():
+                focus_workspace(path)
+            ok = orca_ok('terminal', 'switch', '--terminal', handle)
+        self.reply(ok, b'That agent is not running any more.')
+
+    def open_test_tab(self):
+        """Open the human-test page as a browser tab in the item's Orca workspace."""
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        project, name = (query.get('p') or [''])[0], (query.get('item') or [''])[0]
+        item = next((it for p in data()[0]['projects'] if p['id'] == project for it in p['items']
+                     if it.get('Item') == name), None)
+        url, path = preview_url(item or {}), (item or {}).get('_path')
+        ok = bool(url and path in known_workspaces() and open_preview(path, url))
+        self.reply(ok, b'No human-test page for this item, or its workspace is gone.')
+
+    def open_simulator(self):
+        """Show a simulator the item's guide names (a `Simulator:` line) in the item's Orca workspace."""
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        project, name, device = (query.get(k, [''])[0] for k in ('p', 'item', 'device'))
+        item = next((it for p in data()[0]['projects'] if p['id'] == project for it in p['items']
+                     if it.get('Item') == name), None)
+        human = (item or {}).get('_human') or {}
+        path = (item or {}).get('_path')
+        ok = bool(device in human.get('simulators', []) and path in known_workspaces())
+        if ok:
+            focus_workspace(path)
+            ok = orca_ok('emulator', 'attach', device, '--worktree', f'path:{path}', '--focus', timeout=120)
+        self.reply(ok, b'This simulator is not listed for the item, or its workspace is gone.')
+
+    def cors(self):
+        # bin/pr-shots runs in the github.com tab and fetches screenshots from here to attach them to a PR comment.
+        if self.headers.get('Origin') == 'https://github.com':
+            self.send_header('Access-Control-Allow-Origin', 'https://github.com')
+            self.send_header('Access-Control-Allow-Private-Network', 'true')
+
+    def do_POST(self):
+        if not self.local_host():
+            return
+        if config.dry():
+            self.send_response(403)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(b'Refused: Mission Control runs as a dry run (MC_DRY=1). Nothing was changed.')
+            return
+        try:
+            build.ensure()
+        except (build.BuildError, OSError, ValueError):
+            self.send_error(503, 'Cannot validate the playbook. Run mc-build before retrying.')
+            return
+        if self.path in ('/resolve', '/respond'):
+            return self.answer_need(self.path[1:])
+        if self.path in ('/release', '/rollback'):
+            return self.release_action(self.path[1:])
+        if self.path == '/freeports':
+            return self.free_ports()
+        if self.path == '/check-reviews':
+            if not self.clicked('check-reviews'):
+                return
+            try:
+                code, message = review_intake.request_check()
+            except (OSError, UnicodeError, config.ConfigError):
+                code, message = 503, 'Cannot check reviews. Check the home folder and configuration.'
+            self.send_response(code)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(message.encode())
+            return
+        # Approve a teammate's PR as the owner. Only from the review page button, only for a REVIEWS item.
+        match = re.fullmatch(r'/approve\?item=review-(\d+)', self.path)
+        reviews = next((p for p in projects.all_projects() if p.id == 'REVIEWS'), None)
+        if not match or not reviews:
+            self.send_response(404)
+            self.end_headers()
+            return
+        if not self.clicked('approve'):
+            return
+        note = (str(self.json_body().get('note') or '')).strip()
+        repo = reviews.repo.github
+        result = proc.run(['gh', 'pr', 'review', match.group(1), '--repo', repo, '--approve']
+                          + (['--body', note] if note else []), timeout=60)
+        ok = result.returncode == 0
+        with open(f'{config.PROJECTS}/REVIEWS/board.md', 'a') as board:
+            board.write(f"- {time.strftime('%Y-%m-%d %H:%M')} the owner approved PR #{match.group(1)} from the review page"
+                        f"{' with a comment' if note else ''}{'' if ok else ' (FAILED: ' + result.stderr.strip()[:120] + ')'}.\n")
+        if ok:
+            # Approval ends the review: the dispatcher stops its stack and frees the port slot.
+            # The autopilot stops the review worker and its stack on its next tick; the dispatcher only needs to know.
+            handle = config.dispatcher_handle()
+            if handle:
+                orca_ok('terminal', 'send', '--terminal', handle, '--text',
+                        f'Dashboard: the owner APPROVED PR #{match.group(1)} on GitHub. The autopilot stops its worker and stack; '
+                        f'keep the workspace, guide and screenshots until the PR is merged (REVIEWS step 5).', '--enter')
+        self.send_response(200 if ok else 500)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(('Approved on GitHub ✓' if ok else 'Failed: ' + result.stderr.strip()[:300]).encode())
+
+    def free_ports(self):
+        """Stop the STALE dev servers (bin/cleanup --ports --apply). Only from the dashboard button."""
+        if not self.clicked('freeports'):
+            return
+        out = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=300).stdout
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(out.encode())
+
+    def answer_need(self, action):
+        """A reply hands work back after delivery. Only explicit resolution claims it is done."""
+        if not self.clicked(action):
+            return
+        body = self.json_body()
+        line, note, agent, project = (str(body.get(k) or '').strip()[:1500] for k in ('line', 'note', 'agent', 'project'))
+        ids = [str(i)[:300] for i in (body.get('ids') or []) if i][:20]
+        closing = action == 'resolve'
+        payload = data()[0]
+        if not ids or not any(e.get('ids') == ids and (e.get('project') or '') == project
+                              for e in payload.get('needs', [])):
+            self.send_error(409, 'Request changed or closed.')
+            return
+        if not closing and not note:
+            self.send_error(400, 'A reply requires a note.')
+            return
+        dispatcher = config.dispatcher_handle() or ''
+        known = {w.get('tab') for p in payload.get('projects', []) for w in p.get('workers', [])}
+        if closing:
+            text = f'The owner (dashboard) RESOLVED this: "{line}".' + (f' Owner note: {note}' if note else ' No note.')
+        else:
+            text = (f'The owner replied to "{line}": {note}\n'
+                    'Act on this reply. The current request is answered. This alone grants no approval. '
+                    'Create a new request with a fresh ID when you need the owner again.')
+        sent = []
+        if agent and agent in known and agent != dispatcher and orca_ok(
+                'terminal', 'send', '--terminal', agent, '--text', text + ' Report to the brain.', '--enter'):
+            sent.append('agent')
+        legacy = any(i.startswith('legacy:') for i in ids)
+        routing = ' (also sent to its agent)' if sent else ' Route it to the right agent.'
+        log = ' Remove the line from Waiting for the owner and log it.' if legacy else ' Log it.'
+        if dispatcher and orca_ok('terminal', 'send', '--terminal', dispatcher, '--text', text + routing + log, '--enter'):
+            sent.append('dispatcher')
+        # An explicit resolution without a note is a local action. Never discard an undelivered note.
+        recorded = (not note or bool(sent)) and self.record_resolved(project, ids, note, action)
+        if recorded:
+            with _lock:
+                _closed_since_refresh.add((project, tuple(ids)))
+                remove_closed(_cache['data'])
+        result = 'Sent to ' + ' and '.join(sent) if sent else 'No agent or dispatcher reached.'
+        if closing and recorded:
+            result = 'Marked resolved. ' + result
+        self.send_response(200 if recorded else 503)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(result.encode())
+
+    def release_action(self, action):
+        """Approve a waiting deploy (/release) or re-run an old one (/rollback) that the Releases tab shows."""
+        if not self.clicked(action):
+            return
+        try:
+            body = self.json_body()
+            key, run_id, repo = str(body.get('app')), int(body.get('run_id')), str(body.get('repo') or '')
+        except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
+            key, run_id, repo = '', 0, ''
+        shown = [a for a in data()[0].get('releases') or [] if a.get('repo') == repo]
+        try:
+            if action == 'release':
+                ok = bool(find_waiting(shown, key, run_id))
+                result = areas.call('releases', 'approve', key, run_id, repo_id=repo) if ok else None
+            else:
+                target = find_rollback(shown, key, run_id)
+                ok = bool(target)
+                result = areas.call('releases', 'rerun', key, run_id, target['job_id'], repo_id=repo) if ok else None
+            ok, message = (result['ok'], result['message']) if result else (False, 'This run is not shown on the page.')
+        except (proc.CommandFailed, areas.AreaUnavailable, config.ConfigError) as error:
+            ok, message = False, f'Refused or failed: {error}'
+        print(time.strftime('%H:%M'), action, repo, key, run_id, 'ok' if ok else 'failed', message, flush=True)
+        self.send_response(200 if ok else 409)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(message.encode())
+
+    @staticmethod
+    def record_resolved(project, ids, note, action):
+        """Append {resolved: <id>} per entry id to projects/<P>/needs.jsonl (projects/needs.jsonl without a project)."""
+        known = {p.id for p in projects.all_projects()}
+        target = f'{config.PROJECTS}/{project}/needs.jsonl' if project in known else f'{config.PROJECTS}/needs.jsonl'
+        stamp = time.strftime('%Y-%m-%d %H:%M')
+        for entry_id in ids:
+            projects.append_jsonl(target, {'time': stamp, 'resolved': entry_id, 'action': action,
+                                            **({'note': note} if note else {})})
+        return True
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors()
+        self.send_header('Access-Control-Allow-Methods', 'GET')
+        self.end_headers()
+
+    def show_shot(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        rel = (query.get('f') or [''])[0]
+        path = os.path.realpath(os.path.join(HOME, 'projects', rel))
+        kind = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+                '.webp': 'image/webp'}.get(os.path.splitext(path)[1].lower())
+        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/screenshots/.+', path)
+        if not allowed or not kind or not os.path.isfile(path):
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b'No such screenshot.')
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Cache-Control', 'max-age=60')
+        self.cors()
+        self.end_headers()
+        with open(path, 'rb') as f:
+            self.wfile.write(f.read())
+
+    def show_plan(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        rel = (query.get('f') or [''])[0]
+        path = os.path.realpath(os.path.join(HOME, 'projects', rel))
+        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/plans/[^/]+\.md', path)
+        if not allowed or not os.path.isfile(path):
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b'No such plan.')
+            return
+        with open(path, encoding='utf-8') as stream:
+            self.render_plan(path, stream.read())
+
+    def render_plan(self, path, text):
+        project = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        name = os.path.basename(path)
+        workers = []
+        for p in data()[0]['projects']:
+            if p['id'] != project:
+                continue
+            for item in p['items']:
+                prefix = str(item.get('Item', ''))
+                if prefix and name.startswith(prefix + '-'):
+                    workers += [w for w in p['workers'] if (w.get('title') or '').lower().startswith(prefix.lower())
+                                and w.get('live') == 'live' and w.get('tab')]
+        agents = ''.join(f'<a href="/agent?terminal={urllib.parse.quote(w["tab"])}" target="_blank">Talk to {html.escape(w["title"])} ↗</a>'
+                         for w in workers)
+        agents = f'<div class=agents>{agents}</div>' if agents else ''
+        body = PLAN_PAGE.replace('{{TITLE}}', html.escape(name)).replace('{{AGENTS}}', agents).replace(
+            '{{MD}}', html.escape(text)).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def reply(self, ok, error):
+        body = b'<script src="/ui/return.js"></script>Opened in Orca.' if ok else error
+        self.send_response(200 if ok else 404)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def prime_panel():
+    """Show the last board during the first collection without making it authoritative."""
+    saved = panel.recent(max_age=900)
+    if saved and isinstance(saved.get('projects'), list) and isinstance(saved.get('needs'), list):
+        _cache.update(data=dict(saved, syncing=True, read_only=True, dry=config.dry()), at=saved['at'])
+        _loaded.set()
+
+
+class PanelRequest(Handler):
+    """Reuse the same action handlers, accepting one framed request over the worker's private pipes."""
+    def __init__(self, request):
+        self.path = request['path']
+        self.status = 500
+        self.mime = 'text/plain'
+        body = request.get('body', '').encode()
+        self.rfile, self.wfile = io.BytesIO(body), io.BytesIO()
+        self.headers = {'Host': 'localhost', 'Content-Length': str(len(body)),
+                        'X-Mission-Control': request.get('action', '')}
+        write = request.get('method') == 'POST'
+        preview = not write and (self.path == '/api' or self.path.startswith(('/plan?', '/shot?')))
+        if not _loaded.is_set():
+            self.status = 503
+        elif not preview and (_cache['data'] or {}).get('syncing'):
+            self.send_error(409, 'Wait for the dashboard to finish refreshing.')
+        elif write:
+            if not panel.live() or time.time() - _cache['at'] > 90:
+                self.send_error(409, 'Wait for a live watchdog and a fresh snapshot.')
+            else:
+                self.do_POST()
+        else:
+            self.do_GET()
+
+    def render_plan(self, path, text):
+        # The panel renders Markdown locally. Never parse a script out of an HTML page.
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/markdown; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+    def send_response(self, code, message=None):
+        self.status = code
+
+    def send_error(self, code, message=None, explain=None):
+        self.status = code
+        self.wfile.write((message or 'Request failed').encode())
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == 'content-type':
+            self.mime = value
+
+    def end_headers(self):
+        pass
+
+    def result(self):
+        raw = self.wfile.getvalue()
+        if self.mime.startswith('image/') and len(raw) > 3 * 1024 * 1024:
+            return {'status': 413, 'mime': 'text/plain', 'body': ''}
+        return {'status': self.status, 'mime': self.mime, 'body': base64.b64encode(raw).decode()}
+
+
+def serve_panel():
+    # Keep logs off the protocol stream, including output from shared action handlers.
+    output, sys.stdout = sys.stdout, sys.stderr
+    if not panel.live():
+        os.environ['MC_DRY'] = '1'
+    prime_panel()
+    threading.Thread(target=rebuild_forever, daemon=True).start()
+    for line in sys.stdin:
+        try:
+            result = PanelRequest(json.loads(line)).result()
+        except Exception:
+            traceback.print_exc()
+            result = {'status': 500, 'mime': 'text/plain', 'body': ''}
+        print(json.dumps(result), file=output, flush=True)
+
+
+if __name__ == '__main__':
+    if '--stdio' in sys.argv:
+        sys.exit(serve_panel())
+    port = int(sys.argv[sys.argv.index('--port') + 1]) if '--port' in sys.argv else config.load().dashboard_port
+    print(f'Mission Control dashboard on http://127.0.0.1:{port}', flush=True)
+    threading.Thread(target=reload_on_change, daemon=True).start()
+    threading.Thread(target=rebuild_forever, daemon=True).start()
+    http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()

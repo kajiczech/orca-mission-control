@@ -1,0 +1,26 @@
+version = 1
+
+[owner]
+github_login = "alice"
+name = "Alice"
+timezone = "UTC"
+
+[[repos]]
+id = "shop"
+github = "acme/shop"
+checkout = "~/src/shop"
+base = "main"
+orca_repo = "shop"
+workspaces_root = "~/orca/workspaces/shop"
+
+[areas.tracker]
+skill = "tracker-files"
+
+[areas.approval]
+skill = "approval-human"
+
+[areas.approval.settings]
+label = "self-approve"
+
+[areas.audit]
+skill = "audit-default"
