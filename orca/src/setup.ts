@@ -5,6 +5,7 @@ export function offerAutomation(plan: Activation, launch: (revision: string) => 
   const box = document.getElementById('dry')!
   const labels: Record<string, string> = {
     tracker: 'update issues', push: 'push code', label: 'apply labels', merge: 'merge approved changes',
+    approval: 'submit PR reviews', release: 'run workflows and manage GitHub releases',
   }
   const permissions = new Intl.ListFormat('en').format(plan.writes.map(k => labels[k] || k))
   const scope = el('p', '', 'Agents can work in the background on ' + plan.repos.join(', ') +

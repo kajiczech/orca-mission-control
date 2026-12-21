@@ -11,7 +11,7 @@ document.addEventListener('click', event => {
   const agent = event.target.closest('.agents a[href^="/agent?"]')
   if (!agent) return
   event.preventDefault()
-  fetch(agent.getAttribute('href'), {cache:'no-store'})
+  fetch(agent.getAttribute('href'), {method: 'POST', headers: {'X-Mission-Control': 'agent'}})
 })
 
 // Keep the original code block readable if a diagram cannot be rendered.

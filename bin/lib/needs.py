@@ -2,11 +2,10 @@
 
 Every entry has a stable id. An independent decision stays separate from the item’s phase request."""
 import hashlib
-import re
 
 from lib import phases
 
-KIND_ORDER = ['phase', 'deploy_failed', 'ask', 'legacy', 'watchdog']
+KIND_ORDER = ['phase', 'deploy_failed', 'ask', 'watchdog']
 
 
 def short_hash(text):
@@ -15,7 +14,7 @@ def short_hash(text):
 
 def entry(kind, entry_id, text, project=None, item=None, **extra):
     return {'id': entry_id, 'ids': [entry_id], 'kind': kind, 'text': text, 'project': project, 'item': item,
-            'link': None, 'legacy': kind == 'legacy', 'test': False, 'extra': [], **extra}
+            'link': None, 'test': False, 'extra': [], **extra}
 
 
 def phase_entry(project_id, item):
@@ -68,33 +67,6 @@ def resolved_ids(rows):
     return {row['resolved'] for row in rows if row.get('resolved')}
 
 
-def match_items(line, project_items):
-    """(project, item) pairs a free-text line names: by PR number, issue key or item name."""
-    prs = set(re.findall(r'#(\d+)\b', line))
-    issues = set(re.findall(r'\b([A-Z][A-Z0-9]*-\d+)\b', line))
-    out = []
-    for project_id, item in project_items:
-        text = f"{item.get('PR', '')} {item.get('Issues', '')}"
-        name = item.get('Item') or ''
-        if (prs.intersection(re.findall(r'#(\d+)\b', item.get('PR', '')))
-                or issues.intersection(re.findall(r'\b[A-Z][A-Z0-9]*-\d+\b', text)) or (name and name in line)):
-            out.append((project_id, item))
-    return out
-
-
-def legacy_entries(lines, project_items):
-    """Old `## Waiting for the owner` lines in index.md, during the switch-over. Marked legacy."""
-    out = []
-    for line in lines:
-        text = line[2:] if line.startswith('- ') else line
-        if not text.strip() or text.strip() == '(none)':
-            continue
-        hits = match_items(text, project_items)
-        project_id, item = (hits[0][0], hits[0][1].get('Item')) if len(hits) == 1 else (None, None)
-        out.append(entry('legacy', 'legacy:' + short_hash(text), text, project_id, item))
-    return out
-
-
 def watchdog_entries(alerts):
     return [entry('watchdog', 'watchdog:' + short_hash(text), f'WATCHDOG: {text}') for text in alerts]
 
@@ -109,7 +81,6 @@ def merge(entries, resolved=()):
             main = by_item[key]
             main['ids'].append(e['id'])
             main['extra'].append({'text': e['text'], 'link': e['link'], 'kind': e['kind']})
-            main['legacy'] = main['legacy'] and e['legacy']
             main['test'] = main['test'] or e['test']
             continue
         e = {**e, 'ids': list(e['ids']), 'extra': []}

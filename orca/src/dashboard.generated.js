@@ -2342,32 +2342,16 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     const sims = (h.simulators || []).map((dev) => `<a class="pill sp s-build" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">\u{1F4F1} ${esc(dev)} \u2197</a>`).join("");
     return `<div class="testrow">${test}${down}${sims}${steps}</div>`;
   }
-  function agentsFor(d, project, item, text) {
-    const t = String(text || "").toLowerCase();
-    const pool = project ? [project] : d.projects;
-    let found = [];
-    for (const p of pool) {
-      for (const it of p.items) {
-        const ids = String(it.Issues || "").match(/[A-Z]+-\d+/g) || [];
-        const named = item ? it === item : t.includes(String(it.Item).toLowerCase()) || ids.some((i) => t.includes(i.toLowerCase()));
-        if (!named) continue;
-        const base = String(it._path || "").split("/").pop();
-        found.push(...p.workers.filter((w) => w.live === "live" && w.tab && (base && String(w.path || "").endsWith("/" + base) || String(w.title).toLowerCase().startsWith(String(it.Item).toLowerCase()))));
-      }
-    }
-    return [...new Map(found.map((w) => [w.tab, w])).values()].sort((a, b) => a.idle - b.idle).slice(0, 3);
-  }
-  function talkLinks(d, project, item, text) {
-    const found = agentsFor(d, project, item, text);
+  function talkLinks(d, project, item) {
+    const found = (project?.workers || []).filter((w) => item && w.item === item.Item && w.tab && w.live === "live").slice(0, 3);
     if (!found.length && d.dispatcher) return `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(d.dispatcher)}" target="_blank">Talk to dispatcher \u2197</a>`;
     return found.map((w) => `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(w.tab)}" target="_blank">Talk to ${esc(String(w.title).replace(/^[\w-]+:\s*/, ""))}${w.idle ? " (idle)" : ""} \u2197</a>`).join(" ");
   }
   const answered = /* @__PURE__ */ new Set();
   function resolveBox(d, e) {
-    const p = d.projects.find((x) => x.id === e.project), it = p && p.items.find((x) => x.Item === e.item);
-    const agent = agentsFor(d, p || null, it || null, e.text)[0];
+    const agent = e.agent;
     const tip = "reply-tip-" + encodeURIComponent(JSON.stringify(e.ids));
-    return `<div class="resolve" data-ids="${esc(JSON.stringify(e.ids))}" data-revision="${esc(window.lastData?._revisions?.["need:" + JSON.stringify(e.ids)])}" data-project="${esc(e.project || "")}" data-line="${esc((e.item ? e.item + ": " : "") + e.text)}" data-agent="${esc(agent ? agent.tab : "")}">
+    return `<div class="resolve" data-ids="${esc(JSON.stringify(e.ids))}" data-revision="${esc(e.revision)}" data-project="${esc(e.project || "")}" data-line="${esc((e.item ? e.item + ": " : "") + e.text)}" data-agent="${esc(agent || "")}">
       <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send" placeholder="Reply to ${agent ? "agent and dispatcher" : "dispatcher"}">
       <span class="reply-action">
         <button class="respond" aria-describedby="${tip}" disabled>Respond</button>
@@ -2413,7 +2397,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       const r = await fetch("/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Mission-Control": action },
-        body: JSON.stringify({ ids, project, line, agent, note })
+        body: JSON.stringify({ ids, project, line, agent, note, revision: box.dataset.revision })
       });
       if (!r.ok) {
         replyErrors.set(key, "Could not confirm delivery. Check before retrying.");
@@ -2511,6 +2495,13 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     }
     if (view === "releases") renderReleases(d.releases || []);
     if (view === "history") renderHistory(d.history || []);
+    if (d.writes?.approval === "off") {
+      document.querySelectorAll(".approve button").forEach((button) => {
+        button.disabled = true;
+        button.textContent = "PR approvals disabled";
+        button.title = "The approval switch is off in [writes].";
+      });
+    }
     if (d.dry || d.syncing) {
       document.querySelectorAll(".approve textarea,.approve button,[data-cleanup],[data-latest],[data-upto],[data-rollback]").forEach((control) => {
         control.disabled = true;
@@ -2611,7 +2602,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       const r = await fetch("/" + action, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Mission-Control": action },
-        body: JSON.stringify({ app: relApp(key).key, repo: relApp(key).repo, run_id: runId })
+        body: JSON.stringify({ app: relApp(key).key, repo: relApp(key).repo, run_id: runId, revision: relApp(key).revision })
       });
       show(await r.text(), r.ok ? "ok" : "bad");
     } catch (e) {
@@ -2757,7 +2748,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
           <div class="files m">${r.since.files.map((f) => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join("<br>")}</div></div>` : ""}
         ${det("guide", "Review guide", `<div class="guide">${reviewGuide(r)}</div>`)}
         ${files ? det("files", `Changed files \xB7 ${(r.files || []).length}`, `<div class="files">${files}</div>`) : ""}
-        <div class="approve">${r.approved ? '<span class="pill p-ok">\u2713 You approved this PR</span>' : `<textarea data-n="${n}" placeholder="Optional comment with the approval">${esc(notes[n] || "")}</textarea><button>\u2713 Approve on GitHub</button><span class="astate"></span>`}</div>
+        <div class="approve">${r.approved ? '<span class="pill p-ok">\u2713 You approved this PR</span>' : `<textarea data-n="${n}" data-head="${esc(r.head)}" placeholder="Optional comment with the approval">${esc(notes[n] || "")}</textarea><button>\u2713 Approve on GitHub</button><span class="astate"></span>`}</div>
       </details>`;
     }).join("") : '<div class="card muted">No review requests right now. When a teammate asks you to review a PR, it shows here.</div>';
     el.querySelectorAll(".review-more").forEach((b) => reviewGridObserver.observe(b.previousElementSibling));
@@ -2768,7 +2759,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     const box = btn.closest(".approve"), st = box.querySelector(".astate");
     btn.disabled = true;
     waiting(st, "approving\u2026");
-    const r = await fetch(`/approve?item=review-${n}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Mission-Control": "approve" }, body: JSON.stringify({ note: box.querySelector("textarea").value }) });
+    const r = await fetch(`/approve?item=review-${n}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Mission-Control": "approve" }, body: JSON.stringify({ note: box.querySelector("textarea").value, head: box.querySelector("textarea").dataset.head }) });
     const text = await r.text();
     if (r.ok) {
       box.innerHTML = '<span class="pill p-ok">\u2713 You approved this PR</span>';
@@ -2789,7 +2780,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     localStorage.setItem("view", a.dataset.view);
     if (window.lastData) keepTyping(() => renderView(window.lastData));
   });
-  const NEED_LABEL = { phase: "", deploy: "deploy approval", deploy_failed: "deploy failed", ask: "Decision", legacy: "old list", watchdog: "watchdog" };
+  const NEED_LABEL = { phase: "", deploy: "deploy approval", deploy_failed: "deploy failed", ask: "Decision", watchdog: "watchdog" };
   function needLink(link2) {
     if (!allowedUrl(link2)) return "";
     const file = link2.match(/^(?:\.\/|\/(?!\/)(?:.*\/)?)?projects\/([^/]+)\/(board\.md|plans\/[^/]+\.md)$/);
@@ -2840,7 +2831,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     const line = (text, link2) => `<div class="nw">${linkify(esc(text))} ${needLink(link2)}</div>`;
     const lines = line(e.text, e.link) + e.extra.map((x) => line(x.text, x.link)).join("");
     const test = e.test && p && it ? humanTestLinks(p, it) : "";
-    return `${head}<div class="talkrow">${talkLinks(d, p || null, it || null, e.text)}</div>${lines}${test}${resolveBox(d, e)}`;
+    return `${head}<div class="talkrow">${talkLinks(d, p, it)}</div>${lines}${test}${resolveBox(d, e)}`;
   }
   const statIcons = [
     "M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5",
@@ -2924,7 +2915,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       const prByNum = Object.fromEntries(p.prs.map((pr) => [String(pr.number), pr]));
       const cards = p.items.filter((it) => !it._in_history && !/^\s*DONE\b/.test(String(it.Phase || ""))).map((it) => {
         const ph = phaseOf(it.Phase);
-        const agents2 = p.workers.filter((w) => (w.title || "").toLowerCase().startsWith(String(it.Item).toLowerCase() + ":") || (w.title || "").toLowerCase().startsWith(String(it.Item).toLowerCase() + " "));
+        const agents2 = p.workers.filter((w) => w.item === it.Item);
         agents2.forEach((w) => used.add(w.id));
         const prs2 = [...String(it.PR || "").matchAll(/#(\d+)\b/g)].map((m) => m[1]);
         const prHtml = prs2.map((n) => {
@@ -3026,11 +3017,12 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
   }
   document.addEventListener("click", (e) => {
     const a = e.target.closest('a[href^="/agent?"], a[href^="/open?"], a[href^="/sim?"], a[href^="/testtab?"]');
-    if (!a || e.metaKey || e.ctrlKey) return;
+    if (!a) return;
     e.preventDefault();
     if (a.querySelector(".spin")) return;
     a.insertAdjacentHTML("afterbegin", '<span class="spin" aria-hidden="true"></span>');
-    fetch(a.getAttribute("href"), { cache: "no-store" }).then((r) => r.ok ? null : r.text().then((t) => alert(t || "Orca could not open it"))).catch((err) => alert("Could not refresh Mission Control: " + err)).finally(() => a.querySelector(".spin")?.remove());
+    const path = a.getAttribute("href");
+    fetch(path, { method: "POST", headers: { "X-Mission-Control": path.slice(1, path.indexOf("?")) } }).then((r) => r.ok ? null : r.text().then((t) => alert(t || "Orca could not open it"))).catch((err) => alert("Could not refresh Mission Control: " + err)).finally(() => a.querySelector(".spin")?.remove());
   });
   async function refresh() {
     try {

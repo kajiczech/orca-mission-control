@@ -47,7 +47,7 @@ class Answer(unittest.TestCase):
         self.handler.wfile = io.BytesIO()
         self.handler.record_resolved = mock.Mock(return_value=True)
         self.payload = {'projects': [{'workers':[{'tab':'worker'}]}],
-                        'needs':[{'project':'SHOP','ids':['id']}]}
+                        'needs':[{'project':'SHOP','ids':['id'],'revision':'current','agent':'worker','text':'Decision'}]}
         self.lib = cls.answer_need.__globals__
         self.lib['_cache']['data'] = self.payload
         self.send = mock.Mock(return_value=True)
@@ -57,7 +57,7 @@ class Answer(unittest.TestCase):
                                           data=lambda: (self.payload, 1)))
 
     def answer(self, mode, note, key='id'):
-        data = json.dumps(dict(ids=key if isinstance(key, list) else [key], project='SHOP', note=note, agent='worker', line='Decision')).encode()
+        data = json.dumps(dict(ids=key if isinstance(key, list) else [key], project='SHOP', note=note, revision='current', agent='foreign', line='spoof')).encode()
         self.handler.rfile = io.BytesIO(data)
         self.handler.headers = {'X-Mission-Control':mode, 'Host':'127.0.0.1:8765', 'Content-Length':str(len(data))}
         self.handler.answer_need(mode)
@@ -73,6 +73,12 @@ class Answer(unittest.TestCase):
             self.assertNotIn('RESOLVED', args[-2])
         self.answer('respond', 'duplicate')
         self.assertEqual(self.send.call_count, 2)
+
+    def test_changed_request_rejects_stale_reply_with_same_id(self):
+        self.payload['needs'][0]['revision'] = 'updated'
+        self.answer('respond', 'Stale')
+        self.send.assert_not_called()
+        self.handler.send_error.assert_called_once()
 
     def test_dispatcher_delivery_alone_is_enough(self):
         self.send.side_effect = [False, True]

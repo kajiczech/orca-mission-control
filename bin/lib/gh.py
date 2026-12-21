@@ -171,12 +171,12 @@ def release_state(pr, settings, base='main'):
     Returns {state, url, run_id}; state is released, releasing, approval, failed or unknown (gh failed)."""
     paths = pr.get('paths') or []
     early = tuple(settings.get('applied_before_merge') or ())
-    if not settings or not pr.get('merge_sha') or pr['merge_sha'] in _RELEASED or \
+    if not settings or not pr.get('merge_sha') or (pr['repo'], pr['merge_sha']) in _RELEASED or \
             (early and paths and all(p.startswith(early) for p in paths)):
         return {'state': 'released', 'url': pr.get('url'), 'run_id': None}
     state = _release_state(pr, settings, base)
     if state['state'] == 'released':
-        _RELEASED.add(pr['merge_sha'])
+        _RELEASED.add((pr['repo'], pr['merge_sha']))
     return state
 
 
@@ -248,10 +248,3 @@ def release_from_runs(runs, pr, settings):
         if group:
             return {'state': state, 'url': group[0]['html_url'], 'run_id': group[0].get('id'), 'name': group[0].get('name'),
                     'waiting': [{'name': r.get('name'), 'url': r['html_url']} for r in waiting]}
-
-
-def run_finished(run_id, repo):
-    try:
-        return api(repo_path(f'actions/runs/{run_id}', repo)).get('status') == 'completed'
-    except GhError:
-        return False

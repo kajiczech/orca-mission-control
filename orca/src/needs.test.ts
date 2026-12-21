@@ -12,13 +12,14 @@ const data: Snapshot = {
       workers: [
         { tab: 'idle', title: 'cart: QA', live: 'live', idle: true },
         { tab: 'other', title: 'checkout', live: 'live', idle: false },
-        { tab: 'current', title: 'Build', path: '/work/cart', live: 'live', idle: false },
+        { tab: 'current', item: 'cart', title: 'Build', path: '/work/cart', live: 'live', idle: false },
       ],
     },
   ],
   needs: [
     {
       id: 'one',
+      agent: 'current',
       ids: ['one', 'two'],
       item: 'cart',
       project: 'SHOP',

@@ -19,6 +19,23 @@ jobs:
       - name: Tests
         run: python3 bin/run-tests
 
+  plugin:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install pinned Orca CLI
+        run: |
+          curl -fsSL --retry 3 https://github.com/stablyai/orca/releases/download/v1.4.317/Orca-1.4.317-arm64-mac.zip -o "$RUNNER_TEMP/orca.zip"
+          echo "6953a374ba6d1d1f9befd5b6cbd4d39f0813e5a906621643ee9a7d433dbfc609  $RUNNER_TEMP/orca.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/orca.zip" "$RUNNER_TEMP/orca"
+          echo "$RUNNER_TEMP/orca/Orca.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Reject stale generated modules
+        run: |
+          git ls-files --error-unmatch orca/src/dashboard.generated.js orca/src/runtime.generated.js
+          git diff --exit-code --stat -- orca/src/dashboard.generated.js orca/src/runtime.generated.js
+
   secrets:
     runs-on: ubuntu-latest
     steps:

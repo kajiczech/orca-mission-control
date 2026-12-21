@@ -2,6 +2,8 @@
 
 Run `npm ci` and `npm run check` from the repository root. The check builds the Orca panel and worker, checks types, runs the plugin tests and validates the package. Run `python3 bin/run-tests` separately.
 
+The runtime includes only Git-indexed files. Add new runtime sources to Git before building. CI rebuilds both modules and checks them against the committed versions.
+
 The local HTTP dashboard and the Orca panel share the rendering code in `bin/ui`. The standalone page loads it as browser modules. The panel bundles it with the HTML and stylesheet and requests screenshots through Orca. The worker provisions the Python runtime from the packaged files.
 
 ## Local browser libraries

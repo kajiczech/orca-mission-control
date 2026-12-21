@@ -156,8 +156,8 @@ class CleanupSelection(unittest.TestCase):
                   {'name': 'other', 'compose': True, 'folder': '/w/alice-shop-1-xy'},
                   {'name': 'review2', 'compose': True, 'folder': '/w/review-9'},
                   {'name': 'mcp', 'compose': False, 'folder': ''}]
-        self.assertEqual(autopilot.stacks_to_stop(stacks, self.PATH, None), ['pa1'])
-        self.assertEqual(autopilot.stacks_to_stop(stacks, '/w/review-9', 2), ['review2'])
+        self.assertEqual(autopilot.stacks_to_stop(stacks, self.PATH), ['pa1'])
+        self.assertEqual(autopilot.stacks_to_stop(stacks, '/w/review-9'), ['review2'])
         self.assertEqual(autopilot.review_slot({'Ports': 'slot 1 (9210-9219)'}), 1)
         self.assertEqual(autopilot.review_slot({'Ports': 'web 9231'}), 3)
 
@@ -166,21 +166,18 @@ class NeedsList(unittest.TestCase):
     ITEM = {'Item': 'promo', 'PR': '#43', 'Issues': 'SHOP-7', 'Waiting for': 'try the redeem page',
             '_phase': phases.parse('OWNER_TRY'), '_round': 4}
 
-    def build(self, rows=(), legacy=()):
+    def build(self, rows=()):
         entries = [needs.phase_entry('P', self.ITEM)]
         entries.append(needs.release_entry('P', 'promo', 43, {'state': 'failed', 'url': 'https://x/runs/9', 'run_id': 9}))
         entries += needs.ask_entries('P', list(rows))
-        entries += needs.legacy_entries(list(legacy), [('P', self.ITEM)])
         return needs.merge(entries, needs.resolved_ids(list(rows)))
 
     def test_one_entry_per_item(self):
-        merged = self.build(rows=[{'time': 't', 'item': 'promo', 'ask': 'pick a reviewer'}],
-                            legacy=['- Approve #43 deploy'])
+        merged = self.build(rows=[{'time': 't', 'item': 'promo', 'ask': 'pick a reviewer'}])
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]['kind'], 'phase')
-        self.assertEqual(len(merged[0]['ids']), 4)
+        self.assertEqual(len(merged[0]['ids']), 3)
         self.assertTrue(merged[0]['test'])
-        self.assertFalse(merged[0]['legacy'])
 
     def test_stable_ids(self):
         self.assertEqual([e['ids'] for e in self.build()], [e['ids'] for e in self.build()])
@@ -195,12 +192,6 @@ class NeedsList(unittest.TestCase):
     def test_new_round_comes_back(self):
         rows = [{'resolved': 'phase:P:promo:OWNER_TRY:3'}]
         self.assertEqual(self.build(rows=rows)[0]['kind'], 'phase')
-
-    def test_legacy_line_without_item_stays_alone(self):
-        merged = self.build(legacy=['- Ask about the sample shipping rates', '- (none)'])
-        legacy = [e for e in merged if e['legacy']]
-        self.assertEqual(len(legacy), 1)
-        self.assertIsNone(legacy[0]['item'])
 
     def test_resolved_ask_and_released_deploy(self):
         rows = [{'time': 't', 'item': None, 'ask': 'renew the token', 'id': 'ask:token'}, {'resolved': 'ask:token'}]
@@ -457,7 +448,6 @@ class ApprovalFromConfig(unittest.TestCase):
         settings = {'mode': 'BOT_THEN_LABEL', 'label': 'self-approve'}
         self.assertFalse(shipping.allowed(project, 12, settings))
         self.assertTrue(shipping.allowed(project, 123, settings))
-        self.assertEqual(needs.match_items('Check #12', [('P', {'PR': '#123'})]), [])
 
     def test_mode_human_never_labels(self):
         self.use('')
@@ -527,10 +517,10 @@ label = "bot-ok"
 
     def test_bot_verdict_read_through_approval_area(self):
         with mock.patch.object(collect.areas, 'call', return_value={'state': 'LOCKED'}) as call:
-            verdict = collect.approval_verdict('shop', 7, {'bot': {'login': 'review-bot[bot]'}})
+            verdict = shipping.approval_verdict('shop', 7, {'bot': {'login': 'review-bot[bot]'}})
         call.assert_called_once_with('approval', 'verdict', 7, repo_id='shop')
         self.assertEqual(verdict, 'LOCKED')
-        self.assertIsNone(collect.approval_verdict('shop', 7, {}))
+        self.assertIsNone(shipping.approval_verdict('shop', 7, {}))
         self.assertIn('the review bot is reviewing (lock review)', decide(facts(), verdict='LOCKED')['label_blockers'])
         with mock.patch.object(collect.areas, 'call', side_effect=collect.areas.AreaUnavailable('x')):
-            self.assertEqual(collect.approval_verdict('shop', 7, {'bot': {'login': 'x'}}), 'UNAVAILABLE')
+            self.assertEqual(shipping.approval_verdict('shop', 7, {'bot': {'login': 'x'}}), 'UNAVAILABLE')

@@ -3,14 +3,14 @@
 Each duty reads facts, decides, and (with apply) acts once per fact: done facts are kept in autopilot.json.
 Every action appends one line to projects/<P>/events.jsonl; what the dispatcher must know goes to it in one message.
 A failed Orca, GitHub or machine read skips the duty for that item on this tick; it is never read as "nothing there"."""
+from contextlib import contextmanager
 import json
 import os
 import re
 import shutil
 import time
 
-from lib import atomic, build, collect, config, cost, gh, machine, orca, phases, proc, projects, shipping, snapshot, usage, workspaces
-
+from lib import atomic, build, config, cost, gh, machine, orca, phases, proc, projects, shipping, snapshot, usage, workspaces
 
 
 class State:
@@ -28,6 +28,16 @@ class State:
         self.cap_on = data.get('cap_on', False)
         self.pending_tells = data.get('pending_tells', [])
 
+    def scope_marks(self, repos):
+        """Preserve existing single-repo installations without guessing across repositories."""
+        if len(repos) != 1:
+            return
+        repo = repos[0].github
+        for key in list(self.done):
+            action, _, rest = key.partition(':')
+            if action in ('label', 'merge', 'released', 'deploywait', 'deployfail') and rest.split(':')[0].isdigit():
+                self.done.setdefault(f'{action}:{repo}:{rest}', self.done.pop(key))
+
     def save(self):
         data = {'done': self.done, 'skips': self.skips, 'cap_on': self.cap_on, 'pending_tells': self.pending_tells,
                 'checked': time.strftime('%Y-%m-%d %H:%M')}
@@ -36,7 +46,7 @@ class State:
 
 class Tick:
     def __init__(self, apply, state, snap):
-        self.apply, self.state, self.snap = apply, state, snap
+        self.apply, self.state, self.snap = apply and not config.dry(), state, snap
         self.lines, self.tells = [], []
         self._prs = {}
 
@@ -72,6 +82,8 @@ class Tick:
     def mark(self, key):
         self.state.done[key] = time.strftime('%Y-%m-%d %H:%M')
         self.state.skips.pop(key, None)
+        if self.apply:
+            self.state.save()
 
     def tell(self, text):
         self.tells.append(text)
@@ -86,6 +98,14 @@ class Tick:
             except gh.GhError:
                 self._prs[key] = None
         return self._prs[key]
+
+    @contextmanager
+    def attempt(self, duty, project, item):
+        """One unavailable workspace must not hold up unrelated items."""
+        try:
+            yield
+        except (proc.CommandFailed, OSError) as error:
+            self.lines.append(f"[{duty}] {project.id}/{item.get('Item')}: skipped: {str(error)[:200]}")
 
     def items(self, project_id=None):
         for project in self.snap.projects:
@@ -142,27 +162,28 @@ def machine_reads(t, project, item, duty, key):
 def repair_phases(t):
     """Repair only exact, unambiguous board states. Never infer an approval or readiness for owner testing."""
     for project, item in t.items():
-        name, old = item.get('Item'), item.get('Phase')
-        if not name or item['_phase']['unknown'] != old:
-            continue
-        if old == 'PARKED':
-            phase, reason = 'PAUSED', 'preserve the existing pause'
-        elif old == 'APPROVED' and project.id == 'REVIEWS':
-            numbers = projects.pr_numbers(item)
-            if len(numbers) != 1 or name != f'review-{numbers[0]}':
+        with t.attempt('repair_phases', project, item):
+            name, old = item.get('Item'), item.get('Phase')
+            if not name or item['_phase']['unknown'] != old:
                 continue
-            pr = t.pr(numbers[0], project)
-            if not pr or not pr.get('head') or pr.get('state') != 'OPEN' or pr.get('reviewDecision') != 'REVIEW_REQUIRED':
+            if old == 'PARKED':
+                phase, reason = 'PAUSED', 'preserve the existing pause'
+            elif old == 'APPROVED' and project.id == 'REVIEWS':
+                numbers = projects.pr_numbers(item)
+                if len(numbers) != 1 or name != f'review-{numbers[0]}':
+                    continue
+                pr = t.pr(numbers[0], project)
+                if not pr or not pr.get('head') or pr.get('state') != 'OPEN' or pr.get('reviewDecision') != 'REVIEW_REQUIRED':
+                    continue
+                phase, reason = 'QUEUED (review recheck)', f"GitHub requires review of #{numbers[0]} at {pr['head']}"
+            else:
                 continue
-            phase, reason = 'QUEUED (review recheck)', f"GitHub requires review of #{numbers[0]} at {pr['head']}"
-        else:
-            continue
-        change = f'{old} -> {phase}'
-        if not t.apply or config.dry():
-            t.plan(project.id, name, 'repair_phases', f'{change} ({reason})')
-        elif projects.set_phase(project.path('board.md'), name, phase, expected=item):
-            item.update(Phase=phase, _phase=phases.parse(phase))
-            t.event(project.id, name, 'repair_phases', change, reason)
+            change = f'{old} -> {phase}'
+            if not t.apply:
+                t.plan(project.id, name, 'repair_phases', f'{change} ({reason})')
+            elif projects.set_phase(project.path('board.md'), name, phase, expected=item):
+                item.update(Phase=phase, _phase=phases.parse(phase))
+                t.event(project.id, name, 'repair_phases', change, reason)
 
 
 # --- duty 1: review approved -----------------------------------------------------------------------------------
@@ -173,45 +194,48 @@ def review_approved(t):
     if not any(True for _ in t.items('REVIEWS')):
         t.note('REVIEWS', None, duty, 'no review items on the board')
     for project, item in t.items('REVIEWS'):
-        name = item.get('Item', '')
-        found = re.fullmatch(r'review-(\d+)', name)
-        if not found or item['_phase']['phase'] == 'DONE':
-            continue
-        try:
-            review = gh.latest_owner_review(int(found.group(1)), project.repo.github)
-        except gh.GhError as error:
-            t.skip(project.id, name, duty, f'review:{name}', f'GitHub read failed: {str(error)[:120]}')
-            continue
-        if not review or review.get('state') != 'APPROVED':
-            t.note(project.id, name, duty, f"owner review: {review.get('state') if review else 'none'}; nothing to do")
-            continue
-        key = f"review-approved:{name}:{review['id']}"
-        if t.is_done(key):
-            continue
-        if t.snap.failed('worktrees', 'workers:'):
-            t.skip(project.id, name, duty, key, 'Orca read failed')
-            continue
-        reads = machine_reads(t, project, item, duty, key)
-        if reads is None:
-            continue
-        servers_all, stacks = reads
-        workers = [w for w in item_workers(t, project, item) if workspaces.running(w) or (w['retained'] and w['live'] == 'live')]
-        servers = machine.servers_in(item['_path'], servers_all) if item['_path'] else []
-        slot = review_slot(item)
-        stack = f'review{slot}' if slot is not None and any(s['name'] == f'review{slot}' for s in stacks) else None
-        planned = ([f"stop worker {w['id']}" for w in workers] + [f"stop server pid {s['pid']}" for s in servers]
-                   + ([f'docker compose -p {stack} down'] if stack else []))
-        if not t.apply:
-            t.plan(project.id, name, duty, '; '.join(planned) or 'nothing runs; mark done')
-            continue
-        results = [stop_worker(w) for w in workers] + stop_servers(servers)
-        if stack:
-            machine.compose_down(stack)
-            results.append(f'{stack} down')
-        t.mark(key)
-        t.event(project.id, name, duty, 'stop worker and stack', '; '.join(results) or 'nothing was running')
-        if results:
-            t.tell(f'{name}: the owner approved; autopilot stopped {", ".join(results)}. Workspace, guide and shots kept.')
+        with t.attempt('review_approved', project, item):
+            name = item.get('Item', '')
+            found = re.fullmatch(r'review-(\d+)', name)
+            if not found or item['_phase']['phase'] == 'DONE':
+                continue
+            try:
+                review = gh.latest_owner_review(int(found.group(1)), project.repo.github)
+            except gh.GhError as error:
+                t.skip(project.id, name, duty, f'review:{project.repo.github}:{name}', f'GitHub read failed: {str(error)[:120]}')
+                continue
+            if not review or review.get('state') != 'APPROVED':
+                t.note(project.id, name, duty, f"owner review: {review.get('state') if review else 'none'}; nothing to do")
+                continue
+            key = f"review-approved:{project.repo.github}:{name}:{review['id']}"
+            if t.is_done(key) or t.is_done(f"review-approved:{name}:{review['id']}"):
+                continue
+            if t.snap.failed('worktrees', 'workers:'):
+                t.skip(project.id, name, duty, key, 'Orca read failed')
+                continue
+            reads = machine_reads(t, project, item, duty, key)
+            if reads is None:
+                continue
+            servers_all, stacks = reads
+            workers = [w for w in item_workers(t, project, item) if workspaces.running(w) or (w['retained'] and w['live'] == 'live')]
+            servers = machine.servers_in(item['_path'], servers_all) if item['_path'] else []
+            slot = review_slot(item)
+            stack = f'review{slot}' if slot is not None else None
+            if stack not in stacks_to_stop(stacks, item['_path']):
+                stack = None
+            planned = ([f"stop worker {w['id']}" for w in workers] + [f"stop server pid {s['pid']}" for s in servers]
+                       + ([f'docker compose -p {stack} down'] if stack else []))
+            if not t.apply:
+                t.plan(project.id, name, duty, '; '.join(planned) or 'nothing runs; mark done')
+                continue
+            results = [stop_worker(w) for w in workers] + stop_servers(servers)
+            if stack:
+                machine.compose_down(stack)
+                results.append(f'{stack} down')
+            t.mark(key)
+            t.event(project.id, name, duty, 'stop worker and stack', '; '.join(results) or 'nothing was running')
+            if results:
+                t.tell(f'{name}: the owner approved; autopilot stopped {", ".join(results)}. Workspace, guide and shots kept.')
 
 
 # --- duty 2: PR merged or closed -------------------------------------------------------------------------------
@@ -242,36 +266,34 @@ def select_cleanup(numbers, states, path, branch, busy):
     return 'free', own[-1]
 
 
-def stacks_to_stop(stacks, path, slot):
-    """Compose projects whose working dir is inside the workspace, plus the review slot stack review<N>."""
-    names = {s['name'] for s in stacks if s.get('compose') and workspaces.inside(s['folder'], path)}
-    if slot is not None and any(s['name'] == f'review{slot}' for s in stacks):
-        names.add(f'review{slot}')
-    return sorted(names)
+def stacks_to_stop(stacks, path):
+    """Slot numbers are reused. Only the compose working directory establishes ownership."""
+    return sorted({s['name'] for s in stacks if s.get('compose') and workspaces.inside(s['folder'], path)})
 
 
 def pr_closed(t):
     """Any project: when every PR of an item is merged or closed, free the machine (servers, stacks, workspace)."""
     duty = 'pr_closed'
     for project, item in t.items():
-        name, path = item.get('Item', ''), item['_path']
-        numbers = projects.pr_numbers(item)
-        key = f'freed:{project.id}:{name}:{path}'
-        if not numbers or t.is_done(key):
-            continue
-        if str(item.get('Phase') or '').strip().startswith('OWNER_TRY'):
-            continue  # the owner is still trying it: keep its servers and workspace
-        if path and t.snap.failed('worktrees', 'workers:'):
-            t.skip(project.id, name, duty, key, 'Orca read failed')
-            continue
-        busy = [w['id'] for w in item_workers(t, project, item) if workspaces.running(w)] if path else []
-        verdict, detail = select_cleanup(numbers, [t.pr(n, project) for n in numbers], path, t.snap.branch(path), busy)
-        if verdict == 'gone':
-            t.note(project.id, name, duty, detail)
-        elif verdict == 'wait':
-            t.skip(project.id, name, duty, key, detail)
-        elif verdict == 'free':
-            free_item(t, project, item, detail, key)
+        with t.attempt('pr_closed', project, item):
+            name, path = item.get('Item', ''), item['_path']
+            numbers = projects.pr_numbers(item)
+            key = f'freed:{project.repo.github}:{project.id}:{name}:{path}'
+            if not numbers or t.is_done(key):
+                continue
+            if str(item.get('Phase') or '').strip().startswith('OWNER_TRY'):
+                continue  # the owner is still trying it: keep its servers and workspace
+            if path and t.snap.failed('worktrees', 'workers:'):
+                t.skip(project.id, name, duty, key, 'Orca read failed')
+                continue
+            busy = [w['id'] for w in item_workers(t, project, item) if workspaces.running(w)] if path else []
+            verdict, detail = select_cleanup(numbers, [t.pr(n, project) for n in numbers], path, t.snap.branch(path), busy)
+            if verdict == 'gone':
+                t.note(project.id, name, duty, detail)
+            elif verdict == 'wait':
+                t.skip(project.id, name, duty, key, detail)
+            elif verdict == 'free':
+                free_item(t, project, item, detail, key)
 
 
 IDLE_AGENT_S = 30 * 60
@@ -294,54 +316,67 @@ def agents_idle(path, now_ms=None):
 
 def free_item(t, project, item, pr, key):
     duty, name, path = 'pr_closed', item.get('Item', ''), item['_path']
+    branch = t.snap.branch(path)
+    review = project.id == 'REVIEWS'
+    if not branch or not os.path.isdir(path):
+        t.skip(project.id, name, duty, key, 'workspace or branch missing')
+        return
+    if review and name != f"review-{pr['number']}":
+        t.skip(project.id, name, duty, key, 'review row does not match the closed PR')
+        return
+    verdict, why = machine.safe_verdict(path, branch, pr, project.repo.base)
+    if verdict != 'SAFE':
+        t.skip(project.id, name, duty, key, f'worktree kept: {why}')
+        return
+    sessions = orca.workspace_agents(path)
+    if any(a.get('kind') != 'terminal' or a.get('state') != 'done' for a in sessions):
+        t.skip(project.id, name, duty, key, 'worktree kept: an Orca session still owns this workspace')
+        return
+    close_idle = bool(sessions or machine.agents_in(path))
+    if close_idle and not agents_idle(path):
+        t.skip(project.id, name, duty, key, 'worktree kept: an agent session still works in it')
+        return
     reads = machine_reads(t, project, item, duty, key)
     if reads is None:
         return
     servers_all, stacks = reads
-    review = project.id == 'REVIEWS'
     servers = machine.servers_in(path, servers_all)
-    slot = review_slot(item) if review else None
-    downs = stacks_to_stop(stacks, path, slot)
-    branch = t.snap.branch(path)
-    verdict, why = machine.safe_verdict(path, branch, pr, project.repo.base)
-    if verdict == 'SAFE':
-        sessions = orca.workspace_agents(path)
-        if any(a.get('kind') != 'terminal' or a.get('state') != 'done' for a in sessions):
-            t.skip(project.id, name, duty, key, 'worktree kept: an Orca session still owns this workspace')
-            return
-    agents = machine.agents_in(path) if verdict == 'SAFE' else []
-    close_idle = bool(agents) and agents_idle(path)
-    if agents and not close_idle:
-        verdict, why = 'KEEP', f"an agent session still works in it (pid {', '.join(map(str, agents))})"
-    planned = ([f'close idle agent terminals (pid {", ".join(map(str, agents))})'] if close_idle else []) + ([f"stop server pid {s['pid']}" for s in servers] + [f"docker compose -p {d} down{' -v' if review else ''}" for d in downs]
-               + ([f'orca worktree rm {path}', f'git branch -D {branch}'] if verdict == 'SAFE' else [f'keep worktree: {why}'])
-               + ([f'delete plans/{name}.md and screenshots/{name}/', 'board row -> DONE'] if review and verdict == 'SAFE' else []))
+    downs = stacks_to_stop(stacks, path)
     if not t.apply:
+        planned = ['close idle terminals'] if close_idle else []
+        planned.extend(f"stop server pid {s['pid']}" for s in servers)
+        planned.extend(f"docker compose -p {d} down{' -v' if review else ''}" for d in downs)
+        planned.extend([f'orca worktree rm {path}', f'git branch -D {branch}'])
+        if review:
+            planned.append(f'delete plans/{name}.md and screenshots/{name}/ and mark DONE')
         t.plan(project.id, name, duty, f"PR {pr['state'].lower()}: " + '; '.join(planned))
         return
-    results = stop_servers(servers)
-    for down in downs:
-        machine.compose_down(down, volumes=review)
-        results.append(f'{down} down')
-    if verdict != 'SAFE':
-        if results:
-            t.event(project.id, name, duty, 'stop servers and stacks', '; '.join(results))
-        t.skip(project.id, name, duty, key, f'worktree kept: {why}')
-        return
+    results = []
     if close_idle:
         orca.terminals_close(path)
         time.sleep(3)
-        if machine.agents_in(path):
-            t.skip(project.id, name, duty, key, 'worktree kept: an agent survived closing its idle terminals')
-            return
         results.append('idle agent terminals closed')
+    # Recheck after slow machine reads and terminal shutdown, before touching services or data.
+    if orca.workspace_agents(path) or machine.agents_in(path):
+        t.skip(project.id, name, duty, key, 'worktree kept: an agent still owns the workspace')
+        return
+    verdict, why = machine.safe_verdict(path, branch, pr, project.repo.base)
+    if verdict != 'SAFE':
+        t.skip(project.id, name, duty, key, f'worktree kept: {why}')
+        return
+    results.extend(stop_servers(servers))
+    for down in downs:
+        machine.compose_down(down, volumes=review)
+        results.append(f'{down} down')
     orca.worktree_rm(path)
     results.append('workspace removed')
     if branch and machine.delete_branch(branch, project.repo.checkout).returncode == 0:
         results.append(f'branch {branch} deleted')
     if review:
+        if not projects.set_phase(project.path('board.md'), name, f"DONE (PR {pr['state'].lower()}; autopilot cleaned)", expected=item):
+            t.skip(project.id, name, duty, key, 'review row changed, kept guide and screenshots')
+            return
         delete_review_files(project, name)
-        projects.set_phase(project.path('board.md'), name, f"DONE (PR {pr['state'].lower()}; autopilot cleaned)")
         results.append('guide, screenshots deleted; row DONE')
     t.mark(key)
     t.event(project.id, name, duty, 'free the machine', '; '.join(results))
@@ -355,38 +390,27 @@ def label_and_queue(t):
     (b) queue with `gh pr merge` any PR that is approved (label, human or DevOps), green, threads resolved, mergeable."""
     duty = 'label_and_queue'
     for project, item in t.items():
-        name = item.get('Item', '')
-        if project.id == 'REVIEWS':
-            continue
-        for number in projects.pr_numbers(item):
-            pr = t.pr(number, project)
-            if not pr or pr['state'] != 'OPEN':
+        with t.attempt('label_and_queue', project, item):
+            name = item.get('Item', '')
+            if project.id == 'REVIEWS':
                 continue
-            settings = shipping.approval(project.repo_id)
-            label_ok, merge_ok = shipping.allowed(project, number, settings), project.allows('merge_queue')
-            if not label_ok and not merge_ok:
-                t.note(project.id, name, duty, f'#{number}: neither the label nor the merge queue is allowed')
-                continue
-            repo = project.repo.github
-            try:
-                facts = gh.ship_facts(number, repo)
-                settings['gate_files'] = gh.gate_files(repo, settings)
-            except gh.GhError as error:
-                t.skip(project.id, name, duty, f'ship:{number}', f'GitHub read failed: {str(error)[:120]}')
-                continue
-            found = shipping.decide(facts, item, project.gates(), label_ok, merge_ok, settings,
-                                    project.workflow.get('human_test_default'),
-                                    collect.approval_verdict(project.repo_id, number, settings))
-            if found['action'] is None:
-                why = found['label_blockers'] + [f'queue: {b}' for b in found['queue_blockers']]
-                t.note(project.id, name, duty, f"#{number}: no action: {'; '.join(why)}")
-                continue
-            ship(t, project, name, number, found['action'], facts, settings['label'])
+            for number in projects.pr_numbers(item):
+                pr = t.pr(number, project)
+                if not pr or pr['state'] != 'OPEN':
+                    continue
+                found = shipping.ship_status(project, item, number, fresh=True)
+                if found['action'] is None:
+                    why = found['label_blockers'] + [f'queue: {b}' for b in found['queue_blockers']]
+                    t.note(project.id, name, duty, f"#{number}: no action: {'; '.join(why)}")
+                    continue
+                ship(t, project, name, number, found['action'], found['facts'], found['label'])
 
 
 def ship(t, project, name, number, action, facts, label):
     duty = 'label_and_queue'
-    key = f"{action}:{number}:{facts['head']}"
+    if action not in ('label', 'merge') or not facts.get('head'):
+        raise ValueError('Expected an explicit shipping action and head')
+    key = f"{action}:{project.repo.github}:{number}:{facts['head']}"
     if t.is_done(key):
         return
     if not t.apply:
@@ -397,7 +421,8 @@ def ship(t, project, name, number, action, facts, label):
         if action == 'label':
             proc.check(['gh', 'pr', 'edit', str(number), '--repo', project.repo.github, '--add-label', label], timeout=120)
         else:
-            proc.check(['gh', 'pr', 'merge', str(number), '--repo', project.repo.github], timeout=120)
+            proc.check(['gh', 'pr', 'merge', str(number), '--repo', project.repo.github,
+                        '--match-head-commit', facts['head']], timeout=120)
     except proc.CommandFailed as error:
         t.skip(project.id, name, duty, key, f'{action} failed: {str(error)[:160]}')
         return
@@ -412,15 +437,16 @@ def ship(t, project, name, number, action, facts, label):
 def release(t):
     """Merged PRs: a deploy waiting for approval or failed goes to Needs you; a full release is told once."""
     for project, item in t.items():
-        name = item.get('Item', '')
-        for number in projects.pr_numbers(item):
-            if t.is_done(f'released:{number}'):
-                continue
-            pr = t.pr(number, project)
-            if not pr or pr['state'] != 'MERGED':
-                continue
-            found = gh.release_state(pr, collect.release_settings(project.repo_id), project.repo.base)
-            report_release(t, project, name, number, found)
+        with t.attempt('release', project, item):
+            name = item.get('Item', '')
+            for number in projects.pr_numbers(item):
+                if t.is_done(f'released:{project.repo.github}:{number}'):
+                    continue
+                pr = t.pr(number, project)
+                if not pr or pr['state'] != 'MERGED':
+                    continue
+                found = gh.release_state(pr, shipping.release_settings(project.repo_id), project.repo.base)
+                report_release(t, project, name, number, found)
 
 
 def report_release(t, project, name, number, found):
@@ -428,7 +454,9 @@ def report_release(t, project, name, number, found):
     if state in ('releasing', 'unknown'):
         t.note(project.id, name, duty, f'#{number}: {state}')
         return
-    key = {'released': f'released:{number}', 'failed': f'deployfail:{number}:{run}', 'approval': f'deploywait:{number}:{run}'}[state]
+    key = {'released': f'released:{project.repo.github}:{number}',
+           'failed': f'deployfail:{project.repo.github}:{number}:{run}',
+           'approval': f'deploywait:{project.repo.github}:{number}:{run}'}[state]
     if t.is_done(key):
         return
     if not t.apply:
@@ -452,25 +480,26 @@ def budget(t):
     """An item over the token or time budget of its current step stops: side state BLOCKED_OWNER and one ask."""
     duty, cfg = 'budget', config.load()
     for project, item in t.items():
-        parsed = item.get('_phase') or {}
-        step = cfg.step(parsed.get('phase') or '')
-        if not step or parsed.get('side') or not (step.budget_tokens or step.budget_minutes):
-            continue
-        found = cost.item(project.id, item, step)
-        if not found or not found['over']:
-            continue
-        name, key = item.get('Item'), f"budget:{project.id}/{item.get('Item')}/{step.name}"
-        if t.is_done(key):
-            continue
-        if not t.apply:
-            t.plan(project.id, name, duty, f"block: over budget ({found['over']})")
-            continue
-        projects.set_phase(project.path('board.md'), name, f"{step.name} BLOCKED_OWNER (over budget: {found['over']})")
-        projects.append_jsonl(project.path('needs.jsonl'), {
-            'time': time.strftime('%Y-%m-%d %H:%M'), 'item': name, 'id': key,
-            'ask': f"Over budget ({found['over']}). Raise the budget in config.toml, or tell the agent to stop or go on."})
-        t.mark(key)
-        t.event(project.id, name, duty, 'blocked', found['over'])
+        with t.attempt('budget', project, item):
+            parsed = item.get('_phase') or {}
+            step = cfg.step(parsed.get('phase') or '')
+            if not step or parsed.get('side') or not (step.budget_tokens or step.budget_minutes):
+                continue
+            found = cost.item(project.id, item, step)
+            if not found or not found['over']:
+                continue
+            name, key = item.get('Item'), f"budget:{project.id}/{item.get('Item')}/{step.name}"
+            if t.is_done(key):
+                continue
+            if not t.apply:
+                t.plan(project.id, name, duty, f"block: over budget ({found['over']})")
+                continue
+            projects.set_phase(project.path('board.md'), name, f"{step.name} BLOCKED_OWNER (over budget: {found['over']})")
+            projects.append_jsonl(project.path('needs.jsonl'), {
+                'time': time.strftime('%Y-%m-%d %H:%M'), 'item': name, 'id': key,
+                'ask': f"Over budget ({found['over']}). Raise the budget in config.toml, or tell the agent to stop or go on."})
+            t.mark(key)
+            t.event(project.id, name, duty, 'blocked', found['over'])
 
 
 # --- duty 6: usage cap -----------------------------------------------------------------------------------------
@@ -511,7 +540,9 @@ def send_tells(t):
     if not tells:
         return
     try:
-        orca.send(orca.dispatcher_target(), 'AUTOPILOT (automatic, facts): ' + ' | '.join(tells))
+        result = orca.send(orca.dispatcher_target(), 'AUTOPILOT (automatic, facts): ' + ' | '.join(tells))
+        if not result.get('accepted'):
+            raise orca.OrcaError('dispatcher input acceptance unconfirmed')
         t.state.pending_tells = []
     except orca.OrcaError as error:
         t.state.pending_tells = tells[-20:]
@@ -520,9 +551,11 @@ def send_tells(t):
 
 def tick(apply=False, only=None):
     """Run every duty (or the named ones). Returns the lines to print. With apply=False nothing changes anywhere."""
+    apply = apply and not config.dry()
     if apply:
         build.ensure()  # A broken policy must fail before any duty can act.
     state = State()
+    state.scope_marks(config.load().repos)
     t = Tick(apply, state, snapshot.Snapshot())
     for source, error in t.snap.errors.items():
         t.lines.append(f'read failed: {source}: {error[:120]}')

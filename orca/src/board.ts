@@ -11,6 +11,7 @@ type Task = {
   _review?: { number?: number | string; head?: string; approved?: boolean }
 }
 type Deployment = {
+  revision?: string
   repo: string
   key: string
   error?: string
@@ -72,7 +73,8 @@ async function post(data: Snapshot, req: Request, send: typeof fetch): Promise<R
   if (review) {
     if (tags['review:' + review[1]] !== req.revision || typeof input.note !== 'string') return stale
     action = 'approve'
-    payload = { note: input.note }
+    const item = data.projects.find(p => p.id === 'REVIEWS')?.items.find(i => i.Item === review[1])
+    payload = { note: input.note, head: item?._review?.head }
   } else if (path === '/release' || path === '/rollback') {
     const { repo, app, run_id } = input
     const a = data.releases.find((r) => r.repo === repo && r.key === app)
@@ -83,7 +85,7 @@ async function post(data: Snapshot, req: Request, send: typeof fetch): Promise<R
         : a.latest?.run_id === run_id || a.prs?.some((p) => p.run?.run_id === run_id)
     if (!allowed) return stale
     action = path.slice(1)
-    payload = { repo, app, run_id }
+    payload = { repo, app, run_id, revision: a.revision }
   } else throw Error('Unsupported request')
   const result = await send(origin + path, {
     method: 'POST',
@@ -128,6 +130,7 @@ async function attachment(path: string, send: typeof fetch): Promise<Result> {
   return { status: 200, text: 'data:' + mime + ';base64,' + image.toString('base64') }
 }
 export const isButtonAction = (path: string) => path === '/freeports' || path === '/check-reviews'
+  || /^\/(agent|open|sim|testtab)\?/.test(path)
 
 export async function dashboardRequest(req: Request, send: typeof fetch): Promise<Result> {
   const { path, body } = req
@@ -142,11 +145,12 @@ export async function dashboardRequest(req: Request, send: typeof fetch): Promis
     return { status: 200, text: JSON.stringify({ ...data, _revisions: revisions(data) }) }
   }
   if (/^\/(shot|plan)\?f=/.test(path)) return attachment(path, send)
-  if (!isButtonAction(path) && !/^\/(agent|open|sim|testtab)\?/.test(path))
-    throw Error('Unsupported dashboard action')
-  const response = isButtonAction(path)
-    ? await send(origin + path, { method: 'POST', headers: { 'X-Mission-Control': path.slice(1) },
-        redirect: 'error', signal: AbortSignal.timeout(path === '/freeports' ? 300000 : 90000) })
-    : await get(path, 20000, send)
+  if (!isButtonAction(path)) throw Error('Unsupported dashboard action')
+  const response = await send(origin + path, {
+    method: 'POST',
+    headers: { 'X-Mission-Control': path.slice(1).split('?')[0] },
+    redirect: 'error',
+    signal: AbortSignal.timeout(path === '/freeports' ? 300000 : 90000),
+  })
   return { status: response.status, text: await response.text() }
 }

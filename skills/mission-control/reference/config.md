@@ -23,7 +23,7 @@ Read this when you need a key of `$MISSION_CONTROL_HOME/config.toml`. One line p
 | `steps[].agent` | Optional worker override (an enabled Orca agent ID). Otherwise inherit Orca Settings → Agents on each fresh launch. |
 | `steps[].model`, `steps[].effort` | Optional model and effort. Effort requires a model. Set an explicit agent whenever you pin a model. |
 | `steps[].budget_tokens`, `steps[].budget_minutes` | Over budget, autopilot stops the item and asks the owner. 0 = no budget. |
-| `writes.tracker`, `writes.push`, `writes.label`, `writes.merge` | Write kinds that are on (all `false` by default). |
+| `writes.tracker`, `writes.push`, `writes.label`, `writes.merge`, `writes.approval`, `writes.release` | Write kinds that are on (all `false` by default). |
 | `models.dispatcher` | Optional `{ agent, model, effort }` for a new dispatcher. A model requires an agent. |
 | `machine.review_slots` | Number of port slots for team reviews. |
 | `machine.scan_services` | `false` hides this machine's dev servers and Docker stacks from the dashboard (the demo uses it). Default `true`. |

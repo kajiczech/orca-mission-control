@@ -326,7 +326,7 @@ test('Enter retains a failed reply for a deliberate retry', async () => {
 })
 
 test('Releases retains the responsible agent and falls back to the dispatcher after teardown', async () => {
-  const workers = [{ tab: 'agent-1', title: 'checkout: QA', live: 'live', idle: false }]
+  const workers = [{ tab: 'agent-1', item: 'checkout', title: 'checkout: QA', live: 'live', idle: false }]
   const { screen, field } = await replyScreen({
     dispatcher: 'desk',
     projects: [
@@ -344,6 +344,7 @@ test('Releases retains the responsible agent and falls back to the dispatcher af
         ids: ['one'],
         project: 'SHOP',
         item: 'checkout',
+        get agent() { return workers[0]?.tab },
         text: 'Decide the release',
         extra: [],
         kind: 'ask',

@@ -104,7 +104,7 @@ class Loading(unittest.TestCase):
         self.assertEqual(cfg.step('SECURITY_REVIEW').driver, 'WORKER')
 
     def test_writes_default_all_off(self):
-        self.assertEqual(self.load(MINIMAL).writes, {'tracker': False, 'push': False, 'label': False, 'merge': False})
+        self.assertEqual(self.load(MINIMAL).writes, dict.fromkeys(config.WRITE_KINDS, False))
         cfg = config.load(home_with(fixture('config_full.toml')))
         self.assertTrue(cfg.writes['label'])
         self.assertFalse(cfg.writes['merge'])

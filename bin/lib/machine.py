@@ -45,21 +45,25 @@ def safe_verdict(path, branch, pr, base='main'):
         return 'KEEP', 'git status failed'
     if status.stdout.strip():
         return 'KEEP', 'uncommitted changes'
-    if branch is None:
+    if not branch:
         return 'KEEP', 'detached HEAD'
-    in_main = git('merge-base', '--is-ancestor', 'HEAD', f'origin/{base}', cwd=path).returncode == 0
-    head = git('rev-parse', 'HEAD', cwd=path).stdout.strip()
+    tip = git('rev-parse', 'HEAD', cwd=path)
+    head = tip.stdout.strip()
+    if tip.returncode or not head:
+        return 'KEEP', 'cannot verify HEAD'
     # A squash merge deletes the remote branch, so the PR head commit is the proof that the work was pushed.
-    if pr and pr['state'] == 'MERGED' and head and head == pr.get('headRefOid'):
+    if pr and pr['state'] == 'MERGED' and head == pr.get('headRefOid'):
         return 'SAFE', f"PR #{pr['number']} merged (branch tip is the merged PR head)"
-    if not in_main:
-        unpushed = git('log', '--oneline', 'HEAD', '--not', '--remotes', cwd=path)
-        if unpushed.returncode != 0:
-            return 'KEEP', 'git log failed'
-        if unpushed.stdout.strip():
-            return 'KEEP', f'{len(unpushed.stdout.strip().splitlines())} commit(s) not on any remote'
-    if in_main:
+    ancestor = git('merge-base', '--is-ancestor', 'HEAD', f'origin/{base}', cwd=path)
+    if ancestor.returncode == 0:
         return 'SAFE', f'branch is inside origin/{base}'
+    if ancestor.returncode != 1:
+        return 'KEEP', 'cannot verify base branch'
+    unpushed = git('log', '--oneline', 'HEAD', '--not', '--remotes', cwd=path)
+    if unpushed.returncode != 0:
+        return 'KEEP', 'git log failed'
+    if unpushed.stdout.strip():
+        return 'KEEP', f'{len(unpushed.stdout.strip().splitlines())} commit(s) not on any remote'
     if pr and pr['state'] in ('MERGED', 'CLOSED'):
         return 'SAFE', f"PR #{pr['number']} {pr['state'].lower()}"
     if pr:
@@ -163,12 +167,12 @@ AGENT_COMMANDS = ('claude', 'codex')
 def agents_in(path):
     """PIDs of Claude or Codex sessions whose working folder is inside path. Any session there, also one the
     owner started by hand, means the workspace is in use: a merged PR does not make it free."""
-    listed = proc.run(['ps', '-axo', 'pid=,comm='], timeout=15)
-    pids = [line.split()[0] for line in listed.stdout.splitlines()
+    listed = proc.check(['ps', '-axo', 'pid=,comm='], timeout=15)
+    pids = [line.split()[0] for line in listed.splitlines()
             if len(line.split()) == 2 and os.path.basename(line.split()[1]) in AGENT_COMMANDS]
     found = []
     for pid in pids:
-        out = proc.run(['lsof', '-a', '-d', 'cwd', '-p', pid, '-Fn'], timeout=15).stdout
+        out = proc.check(['lsof', '-a', '-d', 'cwd', '-p', pid, '-Fn'], timeout=15)
         folder = next((l[1:] for l in out.splitlines() if l.startswith('n')), '')
         if folder == path or folder.startswith(path.rstrip('/') + '/'):
             found.append(int(pid))

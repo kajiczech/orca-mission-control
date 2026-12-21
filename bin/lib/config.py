@@ -24,7 +24,7 @@ TITLES = {'dispatcher': 'mission-control-dispatcher', 'dashboard': 'mission-cont
 
 AREAS = ('tracker', 'approval', 'audit', 'releases', 'bugs', 'team_reviews', 'notify')
 REQUIRED_AREAS = ('tracker', 'approval', 'audit')
-WRITE_KINDS = ('tracker', 'push', 'label', 'merge')
+WRITE_KINDS = ('tracker', 'push', 'label', 'merge', 'approval', 'release')
 DRIVERS = ('WORKER', 'OWNER', 'AUTOPILOT')
 APPROVAL_MODES = ('HUMAN', 'BOT', 'BOT_THEN_LABEL')
 TOP_LEVEL = ('version', 'owner', 'home', 'repos', 'steps', 'writes', 'models', 'machine', 'phases', 'areas')

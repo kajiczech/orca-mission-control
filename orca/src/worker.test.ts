@@ -176,6 +176,13 @@ test('deployment, rollback and approval are scoped to displayed, unchanged, elig
   await dashboardRequest({ ...approve, revision: tags['review:review-12'] }, send)
   assert.deepEqual(actions, ['release', 'release', 'rollback', 'approve'])
 })
+test('all Orca navigation buttons use authenticated POSTs', async () => {
+  const { actions, send } = server()
+  for (const route of ['open', 'testtab', 'agent', 'sim'])
+    await dashboardRequest({ path: '/' + route + '?p=x' }, send)
+  assert.deepEqual(actions, ['open', 'testtab', 'agent', 'sim'])
+})
+
 test('plans cross the panel bridge as Markdown without scraping HTML', async () => {
   const path = '/plan?f=DEMO/plans/notes.md'
   const text = '# A plan with <literal> text'

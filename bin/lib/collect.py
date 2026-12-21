@@ -1,6 +1,7 @@
 """The dashboard data (/api): boards, Orca workers, PRs and releases, Linear, services, and the Needs-you list."""
 import dataclasses
 import glob
+import hashlib
 import json
 import os
 import re
@@ -36,18 +37,6 @@ def tracker_describe(repo_id, errors):
             errors[f'tracker-describe:{repo_id}'] = str(error)
             return {}
     return _DESCRIBE[repo_id]
-
-
-def legacy_waiting():
-    """`## Waiting for the owner` lines of index.md, minus approval lines whose GitHub run already finished."""
-    try:
-        text = open(f'{config.PROJECTS}/index.md').read()
-    except FileNotFoundError:
-        return []
-    match = re.search(r'## Waiting for (?:the owner)\n(.*?)(\n## |\n\| Project|\Z)', text, re.S)
-    lines = [line for line in (match.group(1) if match else '').splitlines() if line.startswith('- ')]
-    return [line for line in lines
-            if not ((m := re.search(r'actions/runs/(\d+)', line)) and re.search(r'approv', line, re.I) and gh.run_finished(m.group(1), config.load().repos[0].github))]
 
 
 def watchdog_state(path=None):
@@ -173,35 +162,6 @@ def changes_since_approval(number, head, repo, approval):
 
 # --- PRs and shipping ------------------------------------------------------------------------------------------
 
-_SHIP_CACHE = {}
-SHIP_CACHE_S = 60
-
-
-def ship_status(project, item, number, fresh=False):
-    """shipping.decide() for one open PR. Facts are cached for a minute (dashboard refresh); fresh skips the cache."""
-    repo = project.repo.github
-    cached = _SHIP_CACHE.get((repo, number))
-    if fresh or not cached or time.time() - cached[0] > SHIP_CACHE_S:
-        settings = shipping.approval(project.repo_id)
-        settings['gate_files'] = gh.gate_files(repo, settings)
-        cached = (time.time(), gh.ship_facts(number, repo), settings, approval_verdict(project.repo_id, number, settings))
-        _SHIP_CACHE[(repo, number)] = cached
-    _, facts, settings, verdict = cached
-    return {**shipping.decide(facts, item, project.gates(), shipping.allowed(project, number, settings),
-                              project.allows('merge_queue'), settings,
-                              project.workflow.get('human_test_default'), verdict), 'facts': facts}
-
-
-def approval_verdict(repo_id, number, settings):
-    """The review bot's verdict through the approval area (only when its settings name a bot), else None."""
-    if not settings.get('bot'):
-        return None
-    try:
-        return (areas.call('approval', 'verdict', number, repo_id=repo_id) or {}).get('state')
-    except areas.AreaUnavailable:
-        return 'UNAVAILABLE'
-
-
 _FINAL_PRS = {}  # merged and released, or closed: these never change again
 
 
@@ -218,7 +178,7 @@ def project_prs(project, errors):
             errors[f'pr:{number}'] = str(error)
             continue
         if pr['state'] == 'MERGED':
-            pr['release'] = gh.release_state(pr, release_settings(project.repo_id), project.repo.base)
+            pr['release'] = gh.release_state(pr, shipping.release_settings(project.repo_id), project.repo.base)
         pr = {'number': number, **pr}
         if pr['state'] == 'CLOSED' or (pr['state'] == 'MERGED' and pr['release']['state'] == 'released'):
             _FINAL_PRS[key] = pr
@@ -242,11 +202,6 @@ def releases_data(errors):
             continue
         out += [{**app, 'repo': repo.id} for app in apps]
     return out
-
-
-def release_settings(repo_id):
-    area = config.load().area('releases', repo_id)
-    return dict(area.settings) if area else {}
 
 
 def history():
@@ -329,7 +284,7 @@ def add_ship_blockers(project, prs, errors):
         for number in open_prs:
             prefix = f'#{number}: ' if len(open_prs) > 1 else ''
             try:
-                status = ship_status(project, item, number)
+                status = shipping.ship_status(project, item, number)
             except gh.GhError as error:
                 errors[f'ship:{number}'] = str(error)
                 item['ship_blockers'].append(f'{prefix}GitHub read failed')
@@ -412,7 +367,11 @@ def phase_changes(project_items, path=None, now=None):
     return out
 
 
-def build_needs(data, legacy_lines, alerts):
+def revision(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def build_needs(data, alerts):
     entries = []
     project_items = [(p['id'], it) for p in data['projects'] for it in p['items']]
     for p in data['projects']:
@@ -431,13 +390,19 @@ def build_needs(data, legacy_lines, alerts):
     for pid, requests in by_project.items():
         steps = {it['Item']: it['_phase']['phase'] for p, it in project_items if p == pid}
         entries += needs.ask_entries(pid, requests, {it: t for (p, it), t in since.items() if p == pid}, steps)
-    entries += needs.legacy_entries(legacy_lines, project_items)
     entries += needs.watchdog_entries(alerts)
     resolved = {(pid, key) for pid, requests in by_project.items() for key in needs.resolved_ids(requests)}
     merged = needs.merge(e for e in entries if (e['project'], e['id']) not in resolved)
     names = {p['id']: p['name'] for p in data['projects']}
     paths = {(pid, it.get('Item')): it.get('_path') for pid, it in project_items}
+    agents = {}
+    for p in data['projects']:
+        for worker in p.get('workers', []):
+            if worker.get('item') and worker.get('live') == 'live' and worker.get('tab'):
+                agents.setdefault((p['id'], worker['item']), worker['tab'])
     for e in merged:
+        e['agent'] = agents.get((e['project'], e['item']), '')
+        e['revision'] = revision(e)
         e['project_name'] = names.get(e['project'])
         e['path'] = paths.get((e['project'], e['item']))
     return merged
@@ -521,7 +486,6 @@ def collect():
         errors['terminals'] = str(error)
         connected = set()
     agents = workspaces.dashboard_workers(snap.workers, connected)
-    legacy = legacy_waiting()
     data = {'projects': [], 'dispatcher': config.dispatcher_handle(), **frame(errors)}
     for project in snap.projects:
         url = project.workflow.get('tracker_project') or ''
@@ -548,6 +512,8 @@ def collect():
     data['usage'] = usage_now(errors, state)
     data['phase_table'] = phases.table()
     data['releases'] = releases_data(errors)
+    for app in data['releases'] or ():
+        app['revision'] = revision(app)
     data['history'] = history()
     try:
         sessions = orca.workspace_agents()
@@ -559,8 +525,7 @@ def collect():
     watchdog = watchdog_state()
     alerts = watchdog.get('alerts', [])
     data['watchdogAt'] = watchdog.get('checked_at')
-    data['waiting'] = legacy + [f'- WATCHDOG: {text}' for text in alerts]
-    data['needs'] = build_needs(data, legacy, alerts)
+    data['needs'] = build_needs(data, alerts)
     dashboard_activity(data)
     data['actions'] = recent_actions(errors)
     data['doctor'] = [dataclasses.asdict(c) for c in doctor.checks(fast=True) if not c.ok]

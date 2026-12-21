@@ -71,7 +71,7 @@ class DirectUpdates(unittest.TestCase):
         data = {'projects': [dict(id=pid, name=pid, items=[], prs=[]) for pid in ('P', 'Q')]}
         with mock.patch.object(collect, 'needs_rows', return_value=rows), \
              mock.patch.object(collect, 'phase_changes', return_value={}):
-            self.assertEqual([e['text'] for e in collect.build_needs(data, [], [])], ['Second'])
+            self.assertEqual([e['text'] for e in collect.build_needs(data, [])], ['Second'])
 
     def test_wrong_run_and_later_direct_reply_wake_once_without_copying_chat(self):
         wait = load_script('wait-event')
@@ -90,6 +90,16 @@ class DirectUpdates(unittest.TestCase):
             item['_session']['at'] += 10
             item['_session']['newer'] = False
             self.assertIsNone(wait.agent_activity())
+
+    def test_worker_title_is_an_exact_item_prefix(self):
+        item = {'Item': 'ui', '_path': '/x/ui', '_phase': {'phase': 'DESIGN'}}
+        worker = {'title': 'ui-polish: DESIGN', 'path': '/x/ui'}
+        project = {'items': [item], 'workers': [worker]}
+        workspaces.match_dashboard_agents([project], [])
+        self.assertIsNone(worker['item'])
+        project['items'].append(dict(item, Item='ui-polish'))
+        workspaces.match_dashboard_agents([project], [])
+        self.assertEqual(worker['item'], 'ui-polish')
 
     def test_ambiguous_or_unrelated_sessions_do_not_attach(self):
         item = {'Item': 'cart', '_path': '/x/cart', '_phase': {'phase': 'DESIGN'}}

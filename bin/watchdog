@@ -83,7 +83,7 @@ def stalled_items(snap, project):
             continue
         try:
             sessions = orca.workspace_agents(item['_path']) or machine.agents_in(item['_path'])
-        except orca.OrcaError:
+        except proc.CommandFailed:
             continue
         if sessions:
             text = (f"{project.id}: item {item.get('Item')} is in {item.get('Phase', '')[:40]} and its workspace has "
@@ -221,18 +221,12 @@ def tick(state):
     ready = found.pop('dispatcher:ready', None)
     seen = state.setdefault('seen', {})
     receipt = collect.watchdog_state(config.WATCHDOG_RECEIPT)
-    # Reset unverified counts so queued messages cannot trigger an escalation.
-    if not state.get('counts_deliveries'):
-        for key, entry in seen.items():
-            if not key.startswith('dispatcher:'):
-                entry.update(sent=0, last_sent=0, pending=False)
-        state['counts_deliveries'] = True
     for key in list(seen):
         if key not in found:
             del seen[key]
     for key, (kind, text) in found.items():
         entry = seen.setdefault(key, {'first': now - (10 ** 6 if dry() else 0), 'sent': 0, 'last_sent': 0})
-        if entry.get('text') != text:
+        if entry.get('text') != text or (entry.get('pending') and not entry.get('queued_at')):
             entry.update(text=text, sent=0, last_sent=0, pending=False)
         if entry.get('pending') and receipt.get(key) == entry['queued_at']:
             delivered(entry, now)

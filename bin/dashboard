@@ -19,6 +19,7 @@ import urllib.parse
 import http.server
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -206,23 +207,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local_host():
             return
-        if self.path.startswith('/open?'):
-            self.open_workspace()
-            return
         if self.path.startswith('/shot?'):
             self.show_shot()
             return
         if self.path.startswith('/plan?'):
             self.show_plan()
-            return
-        if self.path.startswith('/sim?'):
-            self.open_simulator()
-            return
-        if self.path.startswith('/testtab?'):
-            self.open_test_tab()
-            return
-        if self.path.startswith('/agent?'):
-            self.open_agent()
             return
         route = self.path.split('?', 1)[0]
         if route not in SCRIPTS and route not in ('/', '/api', '/index.html', '/dashboard.css'):
@@ -321,10 +310,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'Refused: Mission Control runs as a dry run (MC_DRY=1). Nothing was changed.')
             return
+        route, query, _ = self.path.partition('?')
+        if not self.clicked(route.removeprefix('/')):
+            return
         try:
             build.ensure()
         except (build.BuildError, OSError, ValueError):
             self.send_error(503, 'Cannot validate the playbook. Run mc-build before retrying.')
+            return
+        navigation = {'/open': self.open_workspace, '/agent': self.open_agent,
+                      '/testtab': self.open_test_tab, '/sim': self.open_simulator}
+        if query and route in navigation:
+            navigation[route]()
             return
         if self.path in ('/resolve', '/respond'):
             return self.answer_need(self.path[1:])
@@ -333,8 +330,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/freeports':
             return self.free_ports()
         if self.path == '/check-reviews':
-            if not self.clicked('check-reviews'):
-                return
             try:
                 code, message = review_intake.request_check()
             except (OSError, UnicodeError, config.ConfigError):
@@ -351,12 +346,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
-        if not self.clicked('approve'):
+        body = self.json_body()
+        item = 'review-' + match.group(1)
+        rows = [it for p in data()[0]['projects'] if p['id'] == 'REVIEWS'
+                for it in p['items'] if it.get('Item') == item and not it.get('Phase', '').startswith('DONE')]
+        review = rows[0].get('_review') or {} if len(rows) == 1 else {}
+        head = review.get('head')
+        if not head or head != body.get('head') or review.get('approved') or review.get('state') != 'OPEN':
+            self.send_error(409, 'Review changed. Refresh and check it again.')
             return
-        note = (str(self.json_body().get('note') or '')).strip()
+        note = str(body.get('note') or '').strip()
         repo = reviews.repo.github
-        result = proc.run(['gh', 'pr', 'review', match.group(1), '--repo', repo, '--approve']
-                          + (['--body', note] if note else []), timeout=60)
+        # Pin the submitted review to the displayed commit, even if the author just pushed.
+        result = proc.run(['gh', 'api', '-X', 'POST', f'repos/{repo}/pulls/{match.group(1)}/reviews',
+                           '-f', 'event=APPROVE', '-f', f'commit_id={head}']
+                          + (['-f', f'body={note}'] if note else []), timeout=60)
         ok = result.returncode == 0
         with open(f'{config.PROJECTS}/REVIEWS/board.md', 'a') as board:
             board.write(f"- {time.strftime('%Y-%m-%d %H:%M')} the owner approved PR #{match.group(1)} from the review page"
@@ -376,8 +380,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def free_ports(self):
         """Stop the STALE dev servers (bin/cleanup --ports --apply). Only from the dashboard button."""
-        if not self.clicked('freeports'):
-            return
         out = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=300).stdout
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain; charset=utf-8')
@@ -386,17 +388,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def answer_need(self, action):
         """A reply hands work back after delivery. Only explicit resolution claims it is done."""
-        if not self.clicked(action):
-            return
         body = self.json_body()
-        line, note, agent, project = (str(body.get(k) or '').strip()[:1500] for k in ('line', 'note', 'agent', 'project'))
+        note, project = (str(body.get(k) or '').strip()[:1500] for k in ('note', 'project'))
         ids = [str(i)[:300] for i in (body.get('ids') or []) if i][:20]
         closing = action == 'resolve'
         payload = data()[0]
-        if not ids or not any(e.get('ids') == ids and (e.get('project') or '') == project
-                              for e in payload.get('needs', [])):
+        current = next((e for e in payload.get('needs', [])
+                        if e.get('ids') == ids and (e.get('project') or '') == project), None)
+        if not ids or not current or not current.get('revision') or body.get('revision') != current['revision']:
             self.send_error(409, 'Request changed or closed.')
             return
+        agent = current.get('agent') or ''
+        line = ((current['item'] + ': ' if current.get('item') else '') + current['text'])[:1500]
         if not closing and not note:
             self.send_error(400, 'A reply requires a note.')
             return
@@ -412,10 +415,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if agent and agent in known and agent != dispatcher and orca_ok(
                 'terminal', 'send', '--terminal', agent, '--text', text + ' Report to the brain.', '--enter'):
             sent.append('agent')
-        legacy = any(i.startswith('legacy:') for i in ids)
         routing = ' (also sent to its agent)' if sent else ' Route it to the right agent.'
-        log = ' Remove the line from Waiting for the owner and log it.' if legacy else ' Log it.'
-        if dispatcher and orca_ok('terminal', 'send', '--terminal', dispatcher, '--text', text + routing + log, '--enter'):
+        if dispatcher and orca_ok('terminal', 'send', '--terminal', dispatcher, '--text', text + routing + ' Log it.', '--enter'):
             sent.append('dispatcher')
         # An explicit resolution without a note is a local action. Never discard an undelivered note.
         recorded = (not note or bool(sent)) and self.record_resolved(project, ids, note, action)
@@ -433,14 +434,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def release_action(self, action):
         """Approve a waiting deploy (/release) or re-run an old one (/rollback) that the Releases tab shows."""
-        if not self.clicked(action):
-            return
         try:
             body = self.json_body()
             key, run_id, repo = str(body.get('app')), int(body.get('run_id')), str(body.get('repo') or '')
         except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
-            key, run_id, repo = '', 0, ''
+            self.send_error(400, 'Invalid release request.')
+            return
         shown = [a for a in data()[0].get('releases') or [] if a.get('repo') == repo]
+        app = next((a for a in shown if a.get('key') == key), None)
+        if not app or app.get('error') or not app.get('revision') or body.get('revision') != app['revision']:
+            self.send_error(409, 'Deployment changed. Refresh and check it again.')
+            return
         try:
             if action == 'release':
                 ok = bool(find_waiting(shown, key, run_id))
@@ -515,11 +519,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for p in data()[0]['projects']:
             if p['id'] != project:
                 continue
-            for item in p['items']:
-                prefix = str(item.get('Item', ''))
-                if prefix and name.startswith(prefix + '-'):
-                    workers += [w for w in p['workers'] if (w.get('title') or '').lower().startswith(prefix.lower())
-                                and w.get('live') == 'live' and w.get('tab')]
+            owners = [it['Item'] for it in p['items'] if it.get('Item')
+                      and (name == it['Item'] + '.md' or name.startswith(it['Item'] + '-'))]
+            if owners:
+                owner = max(owners, key=len)
+                workers = [w for w in p['workers'] if w.get('item') == owner and w.get('live') == 'live' and w.get('tab')]
         agents = ''.join(f'<a href="/agent?terminal={urllib.parse.quote(w["tab"])}" target="_blank">Talk to {html.escape(w["title"])} ↗</a>'
                          for w in workers)
         agents = f'<div class=agents>{agents}</div>' if agents else ''
@@ -608,13 +612,27 @@ def serve_panel():
         os.environ['MC_DRY'] = '1'
     prime_panel()
     threading.Thread(target=rebuild_forever, daemon=True).start()
-    for line in sys.stdin:
+    serve_requests(sys.stdin, output)
+
+
+def serve_requests(lines, output):
+    """Serialize actions, but let reads proceed during a slow cleanup or Orca action."""
+    lock = threading.Lock()
+
+    def respond(request):
         try:
-            result = PanelRequest(json.loads(line)).result()
+            result = PanelRequest(request).result()
         except Exception:
             traceback.print_exc()
             result = {'status': 500, 'mime': 'text/plain', 'body': ''}
-        print(json.dumps(result), file=output, flush=True)
+        with lock:
+            print(json.dumps({**result, 'id': request['id']}), file=output, flush=True)
+
+    with ThreadPoolExecutor(max_workers=1) as actions, ThreadPoolExecutor(max_workers=3) as reads:
+        for line in lines:
+            request = json.loads(line)
+            pool = actions if request.get('method') == 'POST' else reads
+            pool.submit(respond, request)
 
 
 if __name__ == '__main__':

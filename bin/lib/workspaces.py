@@ -99,8 +99,20 @@ def match_dashboard_agents(projects, sessions):
     for project in projects:
         project['workers'] = []
     for project, worker in workers:
-        target, _ = owner(worker.get('path'), worker.get('title'))
+        path, title = worker.get('path'), worker.get('title') or ''
+        target, item = owner(path, title)
+        if not item:
+            # A worker may have a generic title. Never guess across shared workspaces.
+            candidates = owners.get(path, []) if path else [
+                (project, it) for it in project['items'] if it.get('Item')
+                and it['_phase']['phase'] != 'DONE'
+                and title.casefold().startswith(it['Item'].casefold() + ':')]
+            if len(candidates) == 1 and (':' not in title or not path):
+                target, item = candidates[0]
+        worker['item'] = item['Item'] if item else None
         (target or project)['workers'].append(worker)
+    for project in projects:
+        project['workers'].sort(key=lambda w: bool(w.get('idle')))
 
     # Keep conversation contents out of the dashboard and its saved snapshot.
     for session in sessions:

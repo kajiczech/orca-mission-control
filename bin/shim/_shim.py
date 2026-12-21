@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The PATH shim. bin/shim/<tool> runs `_shim.py <tool> <args>`; this file finds the real tool after the shim folder.
 
-Every call is classified (classify()): READ, or a WRITE of a kind (tracker, push, label, merge, or None for local
+Every call is classified (classify()): READ, or a WRITE of a kind (see config.WRITE_KINDS, or None for local
 machine work). Under MC_DRY=1 only READ runs (and a key wrapper's
 read of a keychain item that config.toml names); anything else exits 97. Each call is one line in $MC_SHIM_LOG."""
 import hashlib
@@ -79,6 +79,10 @@ def _gh_api_parse(args):
 
 
 def _graphql_kind(text):
+    if re.search(r'(?:add|submit|dismiss|delete)PullRequestReview\b', text):
+        return 'approval'
+    if re.search(r'(?:create|update|delete)Release\b', text):
+        return 'release'
     if re.search(r'enqueuePullRequest|mergePullRequest|dequeue|enablePullRequestAutoMerge|mergeBranch', text):
         return 'merge'
     if re.search(r'addLabels|removeLabels', text):
@@ -88,6 +92,11 @@ def _graphql_kind(text):
 
 def _rest_kind(path):
     """The write kind of a GitHub REST path."""
+    path = path.partition('?')[0]
+    if re.search(r'/pulls/[^/]+/reviews(?:/|$)', path):
+        return 'approval'
+    if re.search(r'/(?:releases|actions/workflows|dispatches)(?:/|$)', path):
+        return 'release'
     if 'pending_deployments' in path or '/merge' in path or '/rerun' in path:
         return 'merge'
     if '/labels' in path:
@@ -117,6 +126,8 @@ def _gh_api(args, body):
 
 
 def _gh(args, body):
+    while args and (args[0] in ('-R', '--repo') or args[0].startswith('--repo=')):
+        args = args[1:] if '=' in args[0] else args[2:]
     if not args:
         return 'read', None
     if args[0] == 'api':
@@ -133,6 +144,10 @@ def _gh(args, body):
         return 'read', None
     if noun == 'pr' and verb == 'merge':
         return 'write', 'merge'
+    if noun == 'pr' and verb == 'review':
+        return 'write', 'approval'
+    if noun in ('workflow', 'release'):
+        return 'write', 'release'
     if noun == 'pr' and verb == 'edit' and any(a.startswith(('--add-label', '--remove-label')) for a in args):
         edits = [a.split('=', 1)[0] for a in args[2:] if a.startswith('-')]
         if all(e in ('--add-label', '--remove-label', '--repo', '-R') for e in edits):
@@ -156,12 +171,14 @@ def _unquote(value):
 
 
 def _curl_write_kind(urls):
-    url = next(iter(urls), '')
+    if len(urls) != 1:
+        return 'unknown'
+    url = urls[0]
     if url.startswith('https://api.linear.app/'):
         return 'tracker'
     if url.startswith('https://api.github.com/'):
         return _rest_kind(url)
-    return None
+    return 'unknown'
 
 
 def _linear_read(body):
@@ -251,7 +268,7 @@ def _docker(args):
 
 
 def classify(tool, args, body=None):
-    """('read', None) or ('write', kind). kind is tracker, push, label, merge, or None (local machine work)."""
+    """('read', None) or ('write', kind). kind is a write switch, unknown, or None (local machine work)."""
     if tool == 'gh':
         return _gh(args, body)
     if tool == 'git':
@@ -357,23 +374,27 @@ def main():
     tool, args = sys.argv[1], sys.argv[2:]
     body = sys.stdin.read() if reads_stdin_body(tool, args) else None
     verdict, kind = classify(tool, args, body)
+    # Query strings, headers and request bodies may contain credentials.
+    logged = ['[redacted]'] if tool == 'curl' else args
     if os.environ.get('MC_DRY') == '1' and verdict != 'read':
         if not dry_key_read(tool, args):
-            refuse('MC_DRY=1', kind, tool, args)
+            refuse('MC_DRY=1', kind, tool, logged)
         verdict = 'key-read'
+    if verdict == 'write' and kind == 'unknown':
+        refuse('unclassified external write', kind, tool, logged)
     if verdict == 'write' and kind and not writes_on().get(kind):
-        ask_owner(kind, tool, args)
-        refuse(f'[writes] {kind} = false', kind, tool, args)
+        ask_owner(kind, tool, logged)
+        refuse(f'[writes] {kind} = false', kind, tool, logged)
     real = real_binary(tool)
     if real is None:
-        log('missing', tool, args, kind)
+        log('missing', tool, logged, kind)
         sys.stderr.write(f'mission-control shim: {tool} not found on PATH after the shim\n')
         sys.exit(127)
-    log(verdict, tool, args, kind)
+    log(verdict, tool, logged, kind)
     code = proc.passthrough([real, *args], input=body)
     if verdict == 'write' and kind and code == 0 and os.environ.get('MC_NO_ACTION_LOG') != '1':
         from lib import actions
-        actions.append(kind, [tool, *args], os.getcwd(), os.environ.get('MC_ITEM'), actions.undo_hint([tool, *args], kind))
+        actions.append(kind, [tool, *logged], os.getcwd(), os.environ.get('MC_ITEM'), actions.undo_hint([tool, *logged], kind))
     sys.exit(code)
 
 

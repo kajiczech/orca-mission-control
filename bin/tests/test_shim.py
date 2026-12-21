@@ -79,7 +79,7 @@ class DryMode(unittest.TestCase):
             self.assertEqual(result.returncode, 97, argv)
         self.assertEqual(shimtools.ran(self.fakes), [])
         refused = [row['argv'] for row in shimtools.log_rows(self.fakes) if row['verdict'] == 'refused']
-        self.assertEqual(refused, LEAKS)
+        self.assertEqual(refused, [['curl', '[redacted]'] if argv[0] == 'curl' else argv for argv in LEAKS])
 
     def test_curl_linear_mutation_refused_and_query_runs(self):
         url = ['curl', '-sS', 'https://api.linear.app/graphql', '--data-binary', '@-']
@@ -93,6 +93,14 @@ class DryMode(unittest.TestCase):
         for argv in READS:
             self.assertEqual(shimtools.through(argv, self.fakes).returncode, 0, argv)
         self.assertEqual(shimtools.ran(self.fakes), [list(a) for a in READS])
+
+    def test_linear_config_stdin_through_real_shim(self):
+        from lib import keys
+        argv = ['curl', '-sS', '--fail-with-body', '-K', '-', 'https://api.linear.app/graphql']
+        for body, code in [(LINEAR_MUTATION, 97), (LINEAR_QUERY, 0)]:
+            config = f'header = "Authorization: fixture"\ndata-binary = {keys._quote(body)}\n'
+            self.assertEqual(shimtools.through(argv, self.fakes, input=config).returncode, code)
+        self.assertEqual(shimtools.ran(self.fakes), [argv])
 
     def test_live_mode_passes_through(self):
         result = shimtools.through(['orca', 'terminal', 'send', '--terminal', 'h1'], self.fakes, dry=False)
@@ -133,9 +141,11 @@ def literal_head(node):
 
 
 def own_script(node):
-    """argv[0] built as f'{config.PLUGIN}/bin/<script>'."""
-    first = node.elts[0] if isinstance(node, ast.List) and node.elts else None
-    return isinstance(first, ast.JoinedStr) and 'PLUGIN' in ast.dump(first)
+    """Direct invocation of a bundled script, optionally using the current interpreter."""
+    args = node.elts if isinstance(node, ast.List) else []
+    if args and ast.unparse(args[0]) == 'sys.executable':
+        args = args[1:]
+    return bool(args) and isinstance(args[0], ast.JoinedStr) and 'PLUGIN' in ast.dump(args[0])
 
 
 def call_name(call):
@@ -271,7 +281,12 @@ class CommandClassification(unittest.TestCase):
             (['gh', 'api', 'graphql', '-f', 'query=query { viewer { login } }', '-f', 'q=mutation testing'], ('read', None)),
             (['curl', '-X', 'POST', 'https://api.linear.app/graphql', '-d', '{"query":"mutation { x }"}'], ('write', 'tracker')),
             (['curl', '-X', 'PUT', 'https://api.github.com/repos/o/r/pulls/1/merge'], ('write', 'merge')),
-            (['curl', '-X', 'POST', 'https://example.com/x'], ('write', None)),
+            (['curl', '-X', 'POST', 'https://example.com/x'], ('write', 'unknown')),
+            (['gh', 'workflow', 'run', 'ci'], ('write', 'release')),
+            (['gh', 'release', 'create', 'v1'], ('write', 'release')),
+            (['gh', 'pr', 'review', '--approve'], ('write', 'approval')),
+            (['gh', 'api', '-X', 'POST', 'repos/o/r/pulls/7/reviews'], ('write', 'approval')),
+            (['gh', 'api', '-X', 'POST', 'repos/o/r/actions/workflows/7/dispatches'], ('write', 'release')),
             (['git', 'rebase', '-x', 'git push', 'main'], ('write', 'push')),
             (['git', 'rebase', '--exec=git push', 'main'], ('write', 'push')),
             (['git', 'submodule', 'foreach', 'git push'], ('write', 'push')),

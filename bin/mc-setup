@@ -125,8 +125,8 @@ def start_panel(revision):
     verify_activation(revision)
     with (HOME / '.watchdog-terminal').open('a+') as receipt:
         fcntl.flock(receipt, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        env = dict(os.environ, PATH=os.path.dirname(sys.executable) + os.pathsep + os.environ['PATH'])
-        proc.check([f'{config.PLUGIN}/bin/agents', '--select', '--role', 'dispatcher'], env=env)
+        # A versioned interpreter may have no sibling named python3 for the agents shebang.
+        proc.check([sys.executable, f'{config.PLUGIN}/bin/agents', '--select', '--role', 'dispatcher'])
         repos = orca.call('repo', 'list')
         if repos.get('truncated') or not isinstance(repos.get('repos'), list):
             raise ValueError('Could not verify the Orca workspace list.')

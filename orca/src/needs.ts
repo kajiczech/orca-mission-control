@@ -8,41 +8,20 @@ export type Entry = {
   project?: string | null
   item?: string | null
   phase?: string
+  revision?: string
+  agent?: string
   kind?: string
   text: string
   extra: { text: string }[]
 }
-export type Worker = { tab: string; live: string; title: string; path?: string; idle: boolean }
-
-// Match the dashboard's agentsFor order. Never accept a terminal or project from the panel.
-function recipient(data: Snapshot, entry: Entry) {
-  const project = data.projects.find((p) => p.id === entry.project)
-  const item = project?.items.find((i) => i.Item === entry.item)
-  const text = entry.text.toLowerCase()
-  let firstIdle: Worker | undefined
-  for (const p of project ? [project] : data.projects) {
-    for (const task of p.items) {
-      const name = task.Item.toLowerCase()
-      const named =
-        text.includes(name) ||
-        task.Issues?.match(/[A-Z]+-\d+/g)?.some((id) => text.includes(id.toLowerCase()))
-      if (item ? task !== item : !named) continue
-      const base = task._path?.split('/').pop()
-      for (const w of p.workers || []) {
-        if (!w.tab || w.live !== 'live') continue
-        if (!(base && w.path?.endsWith('/' + base)) && !w.title?.toLowerCase().startsWith(name)) continue
-        if (!w.idle) return w
-        firstIdle ??= w
-      }
-    }
-  }
-  return firstIdle
-}
+export type Worker = { item?: string; tab: string; live: string; title: string; path?: string; idle: boolean }
 
 function resolution(data: Snapshot, entry: Entry) {
   const { id, ids, item, text } = entry
   const project = entry.project || ''
-  const agent = recipient(data, entry)?.tab || ''
+  const projectWorkers = data.projects.find(p => p.id === project)?.workers
+  const agent = projectWorkers?.some(w => w.tab === entry.agent && w.item === item && w.live === 'live')
+    ? entry.agent || '' : ''
   const fields = { ids, project, line: (item ? item + ': ' : '') + text, agent }
   const lines = [text, ...entry.extra.map((e) => e.text)]
   const revision = createHash('sha256')
@@ -87,7 +66,7 @@ export async function resolveNeed(
     redirect: 'error',
     signal: AbortSignal.timeout(18000),
     headers: { 'Content-Type': 'application/json', 'X-Mission-Control': action },
-    body: JSON.stringify({ ...current.fields, note: reply.note.trim() }),
+    body: JSON.stringify({ ...current.fields, note: reply.note.trim(), revision: entry?.revision }),
   })
   if (!response.ok)
     return { ok: false, message: 'Could not confirm delivery. Refresh the panel before retrying.' }

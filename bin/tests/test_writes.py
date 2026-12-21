@@ -67,6 +67,20 @@ class WriteKinds(unittest.TestCase):
         self.assertEqual(len(shimtools.ran(self.fakes)), 3)
         self.assertEqual(action_rows(home), [])
 
+    def test_external_writes_are_gated_and_logged_separately(self):
+        push = home_with_writes(push=True)
+        allowed = home_with_writes(approval=True, release=True)
+        for argv, kind in [(['gh', 'workflow', 'run', 'ci'], 'release'),
+                           (['gh', 'release', 'create', 'v1'], 'release'),
+                           (['gh', 'pr', 'review', '7', '--approve'], 'approval')]:
+            self.assertEqual(shimtools.through(argv, self.fakes, dry=False, home=push).returncode, 97)
+            self.assertEqual(shimtools.through(argv, self.fakes, dry=False, home=allowed).returncode, 0)
+            self.assertEqual(action_rows(allowed)[-1]['kind'], kind)
+        argv = ['curl', '-X', 'POST', 'https://example.com/x']
+        self.assertEqual(shimtools.through(argv, self.fakes, dry=False, home=allowed).returncode, 97)
+        self.assertNotIn(argv, shimtools.ran(self.fakes))
+        self.assertEqual(shimtools.log_rows(self.fakes)[-1]['verdict'], 'refused')
+
     def test_push_off_refuses_git_push(self):
         home = home_with_writes(push=False)
         self.assertEqual(shimtools.through(['git', 'push', 'origin', 'x'], self.fakes, dry=False, home=home).returncode, 97)

@@ -10,9 +10,10 @@
 
 ## What Mission Control may change
 
-- Setup proposes Autonomous with tracker updates, pushes, labels and merges enabled. Review the repositories and permissions before selecting **Start Autonomous**. The plugin registers the local home folder if needed and starts the watchdog and dispatcher. Existing switches are preserved and missing switches stay off. An explicit `MC_DRY=1` blocks activation.
+- Setup proposes Autonomous with tracker updates, pushes, labels, merges, PR reviews and GitHub release commands enabled. Review the repositories and permissions before selecting **Start Autonomous**. The plugin registers the local home folder if needed and starts the watchdog and dispatcher. Existing switches are preserved and missing switches stay off. An explicit `MC_DRY=1` blocks activation.
 - The shim sees a command only when its folder (`bin/shim`) is first on PATH. Every script of the plugin puts it there for its own children (`lib/proc.py`). The dispatcher inherits that path from its terminal command. Front Desk uses the command runner described below. Item agents that Orca starts do not get it yet: their own commands are not checked by the shim (an open point).
 - A command is a read only in a known read shape (an allowlist). Every other form is a write.
+- `writes.approval` gates GitHub PR reviews. `writes.release` gates workflow dispatch and GitHub release changes. Existing environment approvals and job re-runs use `writes.merge`. Unknown HTTP writes are refused. Existing homes must explicitly enable new switches.
 - Every outside write that runs is logged in `actions.jsonl` with an undo hint.
 - Fixed hard limits (never push to the base branch, never `--admin`, never merge over red checks, never self-approve a protected path) cannot be removed by config or local files.
 - Personal files in the home folder (config, rules, boards, issues, logs) are git-ignored; setup checks that with `git check-ignore`.

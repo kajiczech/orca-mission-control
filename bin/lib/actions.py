@@ -21,6 +21,10 @@ def undo_hint(argv, kind):
         return 'force-push the previous SHA by hand (git reflog shows it)'
     if kind == 'tracker':
         return 'set it back to the old status by hand in the tracker'
+    if kind == 'approval':
+        return 'review or dismiss the decision on GitHub'
+    if kind == 'release':
+        return 'check the workflow or release on GitHub and roll back if needed'
     if kind == 'merge':
         return 'a release or re-run cannot be undone here: roll back from the Releases tab'
     return 'undo it by hand on GitHub'

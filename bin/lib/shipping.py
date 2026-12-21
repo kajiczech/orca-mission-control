@@ -6,8 +6,9 @@ Two separate decisions:
   queue: may the brain run `gh pr merge <n>`? Any PR (protected and gate files included) once it is APPROVED, by the
          label or by a person, CI is green, no thread is open and GitHub calls it mergeable."""
 import re
+import time
 
-from lib import config
+from lib import areas, config, gh
 
 MONEY_PATH = re.compile(r'(^|/)[^/]*(payment|subscription|billing)[^/]*(/|$)', re.I)
 OWNER_HOLD = {'SIGNOFF_OWNER', 'BLOCKED_OWNER', 'BLOCKED_APPROVAL', 'FAILED', 'PAUSED'}
@@ -152,3 +153,41 @@ def decide(facts, item, gate_rows, label_allowed, merge_allowed, settings, human
     else:
         action = None
     return {'action': action, 'label_blockers': label, 'queue_blockers': queue}
+
+
+_SHIP_CACHE = {}
+SHIP_CACHE_S = 60
+
+
+def ship_status(project, item, number, fresh=False):
+    """decide() for one open PR. Facts are cached for a minute (dashboard refresh); fresh skips the cache."""
+    repo = project.repo.github
+    cached = _SHIP_CACHE.get((repo, project.repo_id, number))
+    if fresh or not cached or time.time() - cached[0] > SHIP_CACHE_S:
+        settings = approval(project.repo_id)
+        if fresh and not project.allows('merge_queue') and not allowed(project, number, settings):
+            return {'action': None, 'label_blockers': [not_allowed(number, settings)],
+                    'queue_blockers': ['WORKFLOW allow.merge_queue is false']}
+        settings['gate_files'] = gh.gate_files(repo, settings)
+        cached = (time.time(), gh.ship_facts(number, repo), settings, approval_verdict(project.repo_id, number, settings))
+        if not fresh:
+            _SHIP_CACHE[(repo, project.repo_id, number)] = cached
+    _, facts, settings, verdict = cached
+    return {**decide(facts, item, project.gates(), allowed(project, number, settings),
+                              project.allows('merge_queue'), settings,
+                              project.workflow.get('human_test_default'), verdict), 'facts': facts, 'label': settings['label']}
+
+
+def approval_verdict(repo_id, number, settings):
+    """The review bot's verdict through the approval area (only when its settings name a bot), else None."""
+    if not settings.get('bot'):
+        return None
+    try:
+        return (areas.call('approval', 'verdict', number, repo_id=repo_id) or {}).get('state')
+    except areas.AreaUnavailable:
+        return 'UNAVAILABLE'
+
+
+def release_settings(repo_id):
+    area = config.load().area('releases', repo_id)
+    return dict(area.settings) if area else {}

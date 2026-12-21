@@ -36,7 +36,7 @@ if ((await readFile(output, 'utf8').catch(() => '')) !== content) await writeFil
 
 // Orca transpiles workers separately. Preserve the readable sources and executable modes,
 // without relying on a checkout, the developer's home, node_modules or a postinstall hook.
-const files = execFileSync('git', ['-C', '..', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+const files = execFileSync('git', ['-C', '..', 'ls-files', '-z', '--cached',
   'skills', 'bin'], { encoding: 'utf8' }).split('\0').filter(f => f && !/\/(tests|testing)\//.test(f))
 const runtime = []
 for (const name of [...files, 'orca-plugin.json']) {

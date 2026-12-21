@@ -63,6 +63,43 @@ class Guards(unittest.TestCase):
             self.assertEqual(fake.handler.clicked('resolve'), expected, headers)
             self.assertEqual(fake.codes, [] if expected else [404])
 
+    def test_review_click_must_match_displayed_commit(self):
+        d = self.dashboard
+        project = mock.Mock(id='REVIEWS')
+        project.repo.github = 'example/shop'
+        item = {'Item': 'review-12', '_review': {'head': 'current', 'state': 'OPEN'}}
+        data = {'projects': [{'id': 'REVIEWS', 'items': [item]}]}
+        fake = FakeHandler(d, '/approve?item=review-12')
+        fake.handler.headers['X-Mission-Control'] = 'approve'
+        fake.handler.send_error = mock.Mock()
+        fake.handler.json_body = mock.Mock(return_value={'head': 'old'})
+        with mock.patch.object(d.projects, 'all_projects', return_value=[project]), \
+                mock.patch.object(d, 'data', return_value=(data, 0)), mock.patch.object(d.build, 'ensure'), \
+                mock.patch.object(d.proc, 'run', return_value=mock.Mock(returncode=0)) as run, \
+                mock.patch.object(d.config, 'dispatcher_handle', return_value=None), mock.patch.object(d, 'open', mock.mock_open()):
+            fake.handler.do_POST()
+            fake.handler.send_error.assert_called_once_with(409, mock.ANY)
+            run.assert_not_called()
+            fake.handler.json_body.return_value = {'head': 'current'}
+            fake.handler.do_POST()
+            run.assert_called_once()
+            self.assertIn('commit_id=current', run.call_args.args[0])
+            self.assertEqual(fake.codes, [200])
+
+    def test_old_release_click_cannot_approve_or_rerun(self):
+        d = self.dashboard
+        data = {'releases': [{'repo': 'shop', 'key': 'web', 'revision': 'new'}]}
+        with mock.patch.object(d, 'data', return_value=(data, 0)), mock.patch.object(d.build, 'ensure'), \
+                mock.patch.object(d.areas, 'call') as call:
+            for action in ('release', 'rollback'):
+                fake = FakeHandler(d, '/' + action)
+                fake.handler.headers['X-Mission-Control'] = action
+                fake.handler.send_error = mock.Mock()
+                fake.handler.json_body = lambda: dict(repo='shop', app='web', run_id=7, revision='old')
+                fake.handler.do_POST()
+                fake.handler.send_error.assert_called_once_with(409, mock.ANY)
+                call.assert_not_called()
+
     def test_approve_without_reviews_project_runs_nothing(self):
         headers = {'Host': '127.0.0.1:8790', 'X-Mission-Control': 'approve', 'Content-Length': '2'}
         fake = FakeHandler(self.dashboard, '/approve?item=review-12', headers)

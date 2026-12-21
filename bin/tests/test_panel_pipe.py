@@ -1,5 +1,7 @@
 """The sidebar runs without a listening socket. Only the live home may accept actions."""
+import io
 import json
+import threading
 import runpy
 import tempfile
 import time
@@ -13,6 +15,32 @@ BIN = Path(__file__).resolve().parents[1]
 
 
 class Panel(unittest.TestCase):
+    def test_api_completes_while_freeports_is_blocked(self):
+        started, read = threading.Event(), threading.Event()
+        out = io.StringIO()
+
+        def request(data):
+            if data['path'] == '/freeports':
+                started.set()
+                read.wait(3)
+            return mock.Mock(result=lambda: {'status': 200, 'path': data['path']})
+
+        def inputs():
+            yield json.dumps(dict(id=1, path='/freeports', method='POST'))
+            self.assertTrue(started.wait(2))
+            yield json.dumps(dict(id=2, path='/api'))
+            for _ in range(100):
+                if out.getvalue().endswith('\n'):
+                    break
+                time.sleep(.01)
+            read.set()
+
+        serve = self.module['serve_requests']
+        with mock.patch.dict(serve.__globals__, PanelRequest=request):
+            serve(inputs(), out)
+        self.assertEqual([(r['id'], r['path']) for r in map(json.loads, out.getvalue().splitlines())],
+                         [(2, '/api'), (1, '/freeports')])
+
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
