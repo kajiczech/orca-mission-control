@@ -43,6 +43,8 @@ def worker_record(worker, tasks, run):
         'tab': worker.get('agentTerminalHandle'),
         'status': worker.get('dispatchStatus'),
         'release': resource.get('releaseState'),
+        'owned': resource.get('ownershipState') == 'owned',
+        'session': (resource.get('endpointIncarnation') or '').partition('structured:')[2] or None,
         'retained': 'retained' in (resource.get('releaseState'), worker.get('terminalState')),
         # A kept item agent finished its first dispatch but stays on its item (it waits for CI, the owner, the next
         # step): it counts as the item's agent, not as idle.
@@ -55,7 +57,22 @@ def worker_record(worker, tasks, run):
 
 def running(record):
     """A live agent that still works: its dispatch is not settled."""
-    return record['live'] == 'live' and record['status'] not in ('completed', 'failed', 'stopped')
+    return record['live'] == 'live' and not settled(record)
+
+
+def settled(record):
+    return record['status'] in ('completed', 'failed', 'stopped')
+
+
+def open_workers(records, path, sessions, terminals):
+    """[(worker, its open Orca session)] for the workers Mission Control may close, in the given order.
+    Match on the session or pane: Orca can report an open, waiting chat as exited."""
+    panes = {t.get('handle'): f"{t.get('tabId')}:{t.get('leafId')}" for t in terminals}
+    by_id = {s.get('orcaSessionId'): s for s in sessions if s.get('orcaSessionId')}
+    by_pane = {s.get('paneKey'): s for s in sessions if s.get('paneKey')}
+    found = [(w, by_id.get(w['session']) or by_pane.get(panes.get(w['tab']))) for w in records
+             if w['owned'] and inside(w['path'], path)]
+    return [(w, session) for w, session in found if session]
 
 
 def dashboard_workers(by_project, connected):

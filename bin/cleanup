@@ -11,7 +11,6 @@ Usage:
 SAFE means: no uncommitted or untracked change (submodules included), no commit that is missing from the remote,
 and the branch's PR is MERGED or CLOSED (or the branch is already inside the base branch). Anything else is kept.
 Removing a worktree deletes the whole folder and the local branch when its PR merged.
-Also releases the terminals of finished workers.
 
 Ports: lists local dev servers that listen on a TCP port. STALE = started more than 6 hours ago and not in a
 worktree with a running worker or an item in MANUAL_TEST or OWNER_TRY; a server whose folder is gone
@@ -85,21 +84,6 @@ def remove(row, prs, known_to_orca, repo):
     return 'removed'
 
 
-def release_finished_workers(snap):
-    if snap.failed('workers:'):
-        raise SystemExit('cleanup: Orca worker list is unavailable; not releasing or stopping anything')
-    released = 0
-    for records in snap.workers.values():
-        for w in records:
-            if w['status'] == 'completed' and w['release'] == 'not_requested' and not w['retained']:
-                try:
-                    orca.worker_release(w['id'])
-                    released += 1
-                except orca.OrcaError:
-                    pass
-    return released
-
-
 def ports_report(apply, snap):
     if apply and snap.failed('workers:', 'worktrees'):
         print('\nOrca is unavailable: report only, no server is stopped.')
@@ -148,8 +132,6 @@ def main():
             tag = 'owned' if mine else 'other'
             print(f"{state:4} {(f'{size:5.1f} GB' if size else '        '):8}  {tag:6}  {os.path.basename(row['path']):48} {why}{action}")
     print(f'\nSAFE to remove: {total_safe:.1f} GB')
-    if apply_owned or apply_all:
-        print(f'released finished worker terminals: {release_finished_workers(snap)}')
     ports_report(apply_owned or apply_all, snap)
 
 

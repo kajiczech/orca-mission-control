@@ -139,6 +139,10 @@ def worker_release(dispatch):
     return call('orchestration', 'worker-release', '--dispatch', dispatch, timeout=90)
 
 
+def worker_keep_open(dispatch):
+    return call('orchestration', 'worker-keep-open', '--dispatch', dispatch)
+
+
 def terminals_close(path):
     return call('terminal', 'close', '--worktree', f'path:{path}', '--all')
 

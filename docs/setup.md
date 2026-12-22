@@ -32,6 +32,8 @@ The panel checks its worker every 15 seconds. The worker starts a private collec
 
 **Open in Orca** and **Talk to** show the agent of the item. Orca has no command to select a chat tab, so for a chat they open its workspace on the tab that is in front there. To keep that tab the agent's, the autopilot closes the finished Setup tab and the unused first shell once per workspace, after an agent lives in it and nothing has run in its shells for two minutes. Shells you used or opened later stay.
 
+An open item keeps its latest agent open until its workspace is removed after the merge, so you can always talk to it. When a new agent replaces it, the autopilot closes the finished one. An agent you took over in Orca stays open until you close it.
+
 Usage caps need a compatible five-hour usage indicator. Workspace token accounting currently reads Claude Code session files only. Use time budgets for other providers.
 
 ## Where the rules live

@@ -97,6 +97,20 @@ class Duties(unittest.TestCase):
         self.down.assert_not_called()
         self.rm.assert_not_called()
 
+    def test_merged_item_closes_its_own_finished_chat_and_frees_the_workspace(self):
+        self.repos('shop')
+        path = str(self.home / 'work/shop')
+        self.snap.workers = {'shop': [dict(id='ctx', run='run', owned=True, session='s', tab='x', path=path, live='exited',
+                                           status='completed', release='retained', retained=True)]}
+        session = dict(kind='chat', state='done', orcaSessionId='s', updatedAt=1)
+        self.use(orca, 'terminals', [])
+        release = self.use(orca, 'worker_release')
+        self.sessions.side_effect = [[session], []]
+        with mock.patch.object(auto.time, 'sleep'):
+            auto.pr_closed(self.tick)
+        release.assert_called_once_with('ctx')
+        self.rm.assert_called_once_with(path)
+
     def test_closed_review_removes_only_its_own_files_and_marks_immediately(self):
         self.repos()
         p = self.project()

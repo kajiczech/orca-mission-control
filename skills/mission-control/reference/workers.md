@@ -49,7 +49,7 @@ Every worker brief holds:
 
 - Main wake signal: `bin/wait-event` as a background Bash command. It binds each run before it checks it, acks heartbeat-only deliveries itself, watches every PR on the boards, and exits with one JSON line: an orchestration delivery (not acked: process it, then ack), a PR state change, or a timeout.
 - Exactly ONE `bin/wait-event` at a time (it holds a lock and exits with `already_running` otherwise). Before you restart the waiter, let it exit by itself; if you must stop it, `orchestration check` every run first and handle what it returns.
-- Validate each `worker_done` against its dispatch, decide the worker's next owner (reuse, retain, or `worker-release`), then ack.
+- Validate each `worker_done` against its dispatch, give the same agent its next step or leave it open, then ack. Never release the only agent of an open item.
 - Heartbeat messages: read, ack, answer in one line; act only on `worker_done`, `question` and `escalation`.
 - Live status: `bin/status`. The board's item table is a summary written from it, never the source.
 
@@ -58,7 +58,8 @@ Every worker brief holds:
 - On every tick, read `worker-list` for each run: a worker whose dispatch is done and not yet handled gets handled now.
 - A worker with no event and no terminal output for 30 minutes is stalled: read its terminal. With positive proof that it is dead or stuck, stop it by dispatch id and queue a retry (dispatcher.md, Retries). Never stop or retry a worker without positive proof.
 - Housekeeping on every tick: `worker-release --dispatch <id>` every worker whose process has exited. Never release one whose terminal is still alive and retained.
-- Start workers needed for follow-up with `--keep-open` (included by the DESIGN selector). If omitted, run `orca orchestration worker-keep-open --dispatch <id>` before Orca releases the worker. Keep item agents until merge and design or plan writers until sign-off. Release them when follow-up is complete.
+- An open item always has its latest agent open, so the owner can talk to it. The selector adds `--keep-open` for every step except the fresh critics (PLAN_REVIEW, AUDIT, REVIEW, MANUAL_TEST), which Orca closes after their report. The autopilot keeps the newest agent open when nobody did, and closes a finished older one once a newer kept agent of the same run is open. Start a new agent only for the reasons under Reuse first. The agent closes with its workspace, after the merge.
+- When the owner closes or cancels an item, do not leave a workspace without an agent: remove the clean workspace (reference/usage-and-cleanup.md), else keep its agent.
 
 ## Watchdog
 

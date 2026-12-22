@@ -36,8 +36,8 @@ class Selection(unittest.TestCase):
                          ['--agent', 'codex', '--keep-open', '--model', 'sample', '--effort', 'high'])
         self.assertIn('agent: codex, model: sample, effort: high', build._render(home))
 
-    def test_keep_design_available_for_owner_questions(self):
-        for name, keep in [('DESIGN', True), ('REVIEW', False)]:
+    def test_keep_the_item_agent_open_and_let_orca_close_critics(self):
+        for name, keep in [('DESIGN', True), ('BUILDING', True), ('CUSTOM', True), ('REVIEW', False), ('AUDIT', False)]:
             flags = agents.selection(step=config.Step(name, 'WORKER'))['flags']
             self.assertEqual('--keep-open' in flags, keep)
 

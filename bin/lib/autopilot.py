@@ -134,6 +134,11 @@ def item_workers(t, project, item):
             if (path and workspaces.inside(w['path'], path)) or w['id'] in named]
 
 
+def all_workers(t):
+    """Workers of every project: one can run under another project's run."""
+    return [w for rows in t.snap.workers.values() for w in rows]
+
+
 def stop_worker(w):
     """worker-stop for a running dispatch, worker-release for a finished one kept live; then prove the exit."""
     if workspaces.running(w):
@@ -307,11 +312,23 @@ def terminal_idle(term, now_ms):
     return quiet_ms >= IDLE_AGENT_S * 1000
 
 
-def agents_idle(path, now_ms=None):
-    """True when every Orca terminal of the workspace is idle: a merged item's agent is then done."""
+def agents_idle(path, now_ms=None, chats=()):
+    """True when every Orca terminal of the workspace is idle: a merged item's agent is then done.
+    With no terminal and no chat, an agent process there is not Orca's: not idle."""
     now_ms = now_ms or time.time() * 1000
     terms = [x for x in orca.terminals() if workspaces.inside(x.get('worktreePath') or '', path)]
-    return bool(terms) and all(terminal_idle(x, now_ms) for x in terms)
+    return bool(terms or chats) and all(terminal_idle(x, now_ms) for x in terms)
+
+
+def finished_chats(t, path, sessions):
+    """Dispatch ids that close every chat of the workspace, or None when a chat works or is not ours to close."""
+    workers = workspaces.open_workers(all_workers(t), path, sessions, [])
+    ours = {s['orcaSessionId']: w['id'] for w, s in workers if workspaces.settled(w)}
+    chats = [s for s in sessions if s.get('kind') != 'terminal']
+    quiet = all(time.time() * 1000 - (s.get('updatedAt') or 0) >= 120_000 for s in chats)
+    if not quiet or any(s.get('orcaSessionId') not in ours for s in chats):
+        return None
+    return [ours[s['orcaSessionId']] for s in chats]
 
 
 def free_item(t, project, item, pr, key):
@@ -329,11 +346,12 @@ def free_item(t, project, item, pr, key):
         t.skip(project.id, name, duty, key, f'worktree kept: {why}')
         return
     sessions = orca.workspace_agents(path)
-    if any(a.get('kind') != 'terminal' or a.get('state') != 'done' for a in sessions):
+    chats = finished_chats(t, path, sessions)
+    if chats is None or any(a.get('state') != 'done' for a in sessions):
         t.skip(project.id, name, duty, key, 'worktree kept: an Orca session still owns this workspace')
         return
     close_idle = bool(sessions or machine.agents_in(path))
-    if close_idle and not agents_idle(path):
+    if close_idle and not agents_idle(path, chats=chats):
         t.skip(project.id, name, duty, key, 'worktree kept: an agent session still works in it')
         return
     reads = machine_reads(t, project, item, duty, key)
@@ -343,7 +361,7 @@ def free_item(t, project, item, pr, key):
     servers = machine.servers_in(path, servers_all)
     downs = stacks_to_stop(stacks, path)
     if not t.apply:
-        planned = ['close idle terminals'] if close_idle else []
+        planned = ['close the idle agent and terminals'] if close_idle else []
         planned.extend(f"stop server pid {s['pid']}" for s in servers)
         planned.extend(f"docker compose -p {d} down{' -v' if review else ''}" for d in downs)
         planned.extend([f'orca worktree rm {path}', f'git branch -D {branch}'])
@@ -353,9 +371,11 @@ def free_item(t, project, item, pr, key):
         return
     results = []
     if close_idle:
+        for dispatch in chats:
+            orca.worker_release(dispatch)
         orca.terminals_close(path)
         time.sleep(3)
-        results.append('idle agent terminals closed')
+        results.append('idle agent and terminals closed')
     # Recheck after slow machine reads and terminal shutdown, before touching services or data.
     if orca.workspace_agents(path) or machine.agents_in(path):
         t.skip(project.id, name, duty, key, 'worktree kept: an agent still owns the workspace')
@@ -381,6 +401,48 @@ def free_item(t, project, item, pr, key):
     t.mark(key)
     t.event(project.id, name, duty, 'free the machine', '; '.join(results))
     t.tell(f"{name}: PR {pr['state'].lower()}; autopilot freed the machine ({'; '.join(results)}).")
+
+
+# --- duty: one open agent per item -----------------------------------------------------------------------------
+
+def item_agent(t):
+    """Keep the item's latest agent open until its workspace goes. Orca closes a finished worker after 2 minutes unless
+    it is kept. A kept worker is the item's agent; a newer kept one replaces it, and the finished older one closes.
+    A worker that is not kept beside a kept one is a helper: Orca closes it."""
+    duty = 'item_agent'
+    items = [(p, i) for p, i in t.items() if i['_path'] and i['_phase']['phase'] != 'DONE']
+    paths = [i['_path'] for _, i in items]
+    for project, item in items:
+        with t.attempt(duty, project, item):
+            path, name = item['_path'], item.get('Item')
+            if paths.count(path) > 1 or t.snap.failed('workers:'):
+                continue
+            records = all_workers(t)
+            if not any(w['owned'] and workspaces.inside(w['path'], path) for w in records):
+                continue
+            workers = workspaces.open_workers(records, path, orca.workspace_agents(path), orca.terminals(path))
+            kept = [(w, s) for w, s in workers if w['release'] == 'retained']
+            if workers and not kept:
+                act_once(t, project, name, duty, workers[0][0], 'keep the agent open', orca.worker_keep_open)
+            for n, (w, session) in enumerate(kept):
+                # Orca lists a run's workers newest first. Across runs the order is unknown: close nothing.
+                # A session given a later step is in the list twice: its newest entry decides.
+                before = kept[:n]
+                newer = any(k['run'] == w['run'] for k, _ in before) and all(s is not session for _, s in before)
+                if newer and workspaces.settled(w) and session.get('state') == 'done':
+                    act_once(t, project, name, duty, w, 'close the replaced agent', orca.worker_release)
+
+
+def act_once(t, project, name, duty, worker, action, call):
+    key = f"{duty}:{action}:{worker['id']}"
+    if t.is_done(key):
+        return
+    if not t.apply:
+        t.plan(project.id, name, duty, f"{action} ({worker['id']})")
+        return
+    call(worker['id'])
+    t.mark(key)
+    t.event(project.id, name, duty, action, worker['id'])
 
 
 # --- duty: finished setup tabs ----------------------------------------------------------------------------------
@@ -569,7 +631,8 @@ def usage_cap(t):
 # --- tick ------------------------------------------------------------------------------------------------------
 
 DUTIES = {'repair_phases': repair_phases, 'review_approved': review_approved, 'pr_closed': pr_closed,
-          'label_and_queue': label_and_queue, 'release': release, 'setup_tabs': setup_tabs, 'budget': budget, 'usage_cap': usage_cap}
+          'label_and_queue': label_and_queue, 'release': release, 'item_agent': item_agent, 'setup_tabs': setup_tabs,
+          'budget': budget, 'usage_cap': usage_cap}
 
 
 def send_tells(t):
