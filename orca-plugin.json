@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "mission-control",
   "name": "Mission Control (beta)",
-  "version": "0.1.1",
-  "description": "Beta. Set up agent workflows in Orca. Track projects, answer agents, review changes and manage releases in one sidebar.",
+  "version": "0.1.2",
+  "description": "Your agents do the work. You make the decisions. Mission Control learns how your repos work, adjusts to your workflow and takes each issue from plan to release. Modular: swap the tracker, reviews, steps and models. Beta.",
   "engines": {
     "orca": ">=1.4.314"
   },
@@ -37,7 +37,15 @@
   ],
   "license": "MIT",
   "icon": "orca/icon.png",
-  "cover": { "path": "orca/cover.png", "alt": "The Mission Control panel with sample projects: counts of requests, agents, items and pull requests, and one pending decision." },
+  "cover": { "path": "orca/media/cover.webp", "alt": "Mission Control: your agents do the work, you make the decisions. A task in progress with its steps, agent and five screenshots." },
+  "screenshots": [
+    { "path": "orca/media/overview.webp", "alt": "The Projects view: one plan waits for an answer, and a task in progress shows its steps, agent and screenshots.", "caption": "Stop hunting through terminals: every project, agent and question in one place", "theme": "dark" },
+    { "path": "orca/media/task.webp", "alt": "One task in the manual test step, with the finished steps, the running agent and five screenshots.", "caption": "See the result, not only the code: agents test their work and show you screenshots", "theme": "dark" },
+    { "path": "orca/media/plan.webp", "alt": "A plan for gift cards with one decision, two options, a flow and the build steps.", "caption": "Decide once, before the build: a short plan with the options and a recommendation", "theme": "dark" },
+    { "path": "orca/media/reviews.webp", "alt": "A teammate's pull request with a test link, screenshots, a review guide and an approve button.", "caption": "Team reviews arrive tested, explained and ready to approve", "theme": "dark" },
+    { "path": "orca/media/releases.webp", "alt": "Two apps with their live version, the merged pull requests that wait for release, and release buttons.", "caption": "Know what is live, what is waiting and what is risky, then release from the same page", "theme": "dark" },
+    { "path": "orca/media/light.webp", "alt": "The Projects view in the light theme.", "caption": "Looks just as good in the light theme", "theme": "light" }
+  ],
   "author": {
     "name": "The Mission Control authors"
   }

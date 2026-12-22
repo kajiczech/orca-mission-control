@@ -1,12 +1,26 @@
 # Mission Control for Orca (beta)
 
+**Your agents do the work. You make the decisions.**
+
+You can start ten coding agents. Then you spend the day hunting through terminals to find the one that waits for you. Mission Control ends that. It takes issues from your tracker, gives each one its own [Orca](https://orca.dev) workspace, and drives it through plan, build, tests, review and release. One panel shows everything, and asks you only when a person must decide.
+
+![Mission Control: a question that waits for you, and a task in progress with its screenshots](orca/media/overview.webp)
+
 > **Beta:** it works in daily use, but settings and behavior can still change between versions. Start with one repo, keep `merge` and `release` off until you trust it, and [report problems](https://github.com/kajiczech/orca-mission-control/issues).
 
-Mission Control is a plugin for [Orca](https://orca.dev), the desktop app for coding agents. It is for a developer who runs many coding agents at the same time and wants to make only the decisions.
+## Why you will want it
 
-It takes issues from your tracker and gives each one its own Orca workspace. Agents design, build, test, review and ship the change. One panel shows every item, and asks you only when a person must decide.
+- **It learns from your repositories.** Setup reads your CI, code owners, agent rules, test commands, labels and how your pull requests get approved. It proposes the settings and asks only what it could not find. Later, when you correct an agent, it offers to save that as a rule, so you do not have to say it twice.
+- **It adjusts to your workflow.** Turn steps off, add your own, and choose the agent, model and budget for each step. Small fixes skip the ceremony. Risky changes get a plan that you sign off.
+- **It is modular.** Tracker, approvals, audit, releases, bugs, team reviews and notifications are separate parts. Swap one for another, also per repo. When none fits, setup can write one with you.
+- **You see results, not promises.** Agents test their work and put screenshots of visible changes on the task. You try it with one click.
+- **You stay in control.** Six separate permissions decide what may leave your machine, and every logged write comes with a hint how to undo it.
 
-![Mission Control with a sample storefront and a pending decision](orca/cover.png)
+| Decide once, before the build | Get reviews that are ready to approve |
+|---|---|
+| ![A short plan with options and a recommendation](orca/media/plan.webp) | ![A team review with screenshots and a guide](orca/media/reviews.webp) |
+
+[Install it](#install), or [try the demo](#try-the-demo) without a repo or an account.
 
 ## What it does to your machine and repos
 
