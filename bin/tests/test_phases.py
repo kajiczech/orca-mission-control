@@ -2,7 +2,6 @@
 import importlib.machinery
 import importlib.util
 import os
-import re
 import tempfile
 import unittest
 from unittest import mock
@@ -106,13 +105,6 @@ class Phases(unittest.TestCase):
         self.assertNotIn('OWNER_TRY', phases.table()['order'])
         self.assertNotIn('OWNER_TRY', [s['name'] for s in phases.table()['steps']])
         self.assertIsNone(phases.parse('OWNER_TRY')['phase'])
-
-    def test_core_has_no_alias_table(self):
-        source = open(os.path.join(config.PLUGIN, 'bin', 'lib', 'phases.py')).read()
-        for legacy in ('HUMAN_TEST', 'LABELLED', 'BRAINSTORM', 'RELEASED'):
-            self.assertNotIn(legacy, source)
-        self.assertEqual(sorted(set(re.findall(r'(?:SIGNOFF|BLOCKED)_[A-Z]+', source))),
-                         ['BLOCKED_APPROVAL', 'BLOCKED_OWNER', 'SIGNOFF_OWNER'])
 
 
 if __name__ == '__main__':

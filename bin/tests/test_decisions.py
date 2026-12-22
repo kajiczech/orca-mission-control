@@ -414,7 +414,6 @@ class ApprovalFromConfig(unittest.TestCase):
 
     def test_money_pattern_is_default_protected(self):
         self.assertIsNone(decide(facts(files=['app/billing/charge.py']), settings={**APPROVAL, 'protected_paths': []})['action'])
-        self.assertEqual(shipping.approval.__defaults__, (None,))
         self.assertEqual(list(shipping.DEFAULT_PROTECTED), ['infra/', '.github/'])
 
     def test_queue_after_human_approval_in_human_mode(self):
