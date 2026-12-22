@@ -1,0 +1,27 @@
+name: Something does not work
+description: Report a problem
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Remove private data, such as names of private repos, from text and screenshots.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of Mission Control, Orca and macOS
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `bin/mc-doctor`
+      description: Optional. Remove private data first.
+      render: text
