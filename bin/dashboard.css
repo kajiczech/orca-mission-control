@@ -22,6 +22,8 @@ button:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 svg{display:block;flex:none}
 .wrap{max-width:1260px;margin:auto;padding:0 clamp(16px,3vw,40px) 48px}
+.wrap:has(#startup:not([hidden])) > :not(header,#startup,#err),
+.wrap:has(#startup:not([hidden])) .views{display:none!important}
 h1,h2,h3,h4,b,strong{font-weight:600}
 h1,h2,h3,h4{margin:0;line-height:1.35;letter-spacing:-.02em}
 h1{font-size:18px;white-space:nowrap;letter-spacing:-.035em}

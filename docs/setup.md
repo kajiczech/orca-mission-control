@@ -2,7 +2,11 @@
 
 **Setup** is the only control while the home is new, incomplete, or needs repair. Selecting it prepares the home, checks the focused local checkout, saves a local proposal when it finds a GitHub origin, and asks Orca to start your default agent in a terminal. The agent may choose its own tab title. A second click focuses the same terminal. If the agent has already exited, close the empty terminal first.
 
-Front Desk checks the proposed repo, the base branch, the signed-in GitHub account, CI, existing rules and connected tools. Tell it which other repos to include. File tracking, human approval and the default audit work without external tracker credentials. Autonomous is the default for new setups. Review the repositories and permissions, then choose **Start Autonomous**. This registers the home folder in Orca and starts background agents. They can update issues, push changes, apply labels and merge after required approvals. You can limit these permissions in setup or leave automation stopped for a preview. Production approvals still require confirmation. Give tokens only to the keychain wrapper in a normal terminal.
+Front Desk checks the proposed repo, the base branch, the signed-in GitHub account, CI, existing rules and connected tools. Tell it which other repos to include. File tracking, human approval and the default audit work without external tracker credentials. Autonomous is the default for new setups. Review the repositories and permissions, then choose **Start Autonomous**. This registers the home folder in Orca and starts background agents. They can update issues, push changes, apply labels, merge after required approvals, submit PR reviews and run release workflows. You can limit these permissions in setup or leave automation stopped for a preview. Production approvals still require confirmation. Give tokens only to the keychain wrapper in a normal terminal.
+
+## Updates
+
+Each plugin version unpacks its own runtime under `~/.local/share/orca-mission-control`. When the panel of a new version opens on a finished setup, it rebuilds the playbook and points the home's `bin` link at that runtime. A watchdog started with `--panel` sees the change within seconds and continues with the new code. The dispatcher is an agent session, so it keeps its version until you restart it. A `bin` folder of your own is never replaced; you then restart the watchdog yourself. The old runtimes stay on disk because running sessions can still use them.
 
 ## Release warnings
 

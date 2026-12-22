@@ -25,12 +25,19 @@ def publish(data, at):
     atomic.write_json(path(), dict(data, at=at, home_id=config.dashboard_id()))
 
 
-def recent(home=None, *, max_age=180):
+def saved(home=None):
+    """Last successful collection, for display only. Never accept another home's data."""
     try:
         with open(path(home)) as stream:
             data = json.load(stream)
-        if data['home_id'] == config.dashboard_id(home) and 0 <= time.time() - data['at'] < max_age:
+        if data['home_id'] == config.dashboard_id(home) and 0 < data['at'] <= time.time():
             return data
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return None
+
+
+def recent(home=None, *, max_age=180):
+    """The watchdog, doctor and event waiter require recent observations."""
+    data = saved(home)
+    return data if data and time.time() - data['at'] < max_age else None

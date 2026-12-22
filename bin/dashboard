@@ -546,11 +546,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def prime_panel():
-    """Show the last board during the first collection without making it authoritative."""
-    saved = panel.recent(max_age=900)
-    if saved and isinstance(saved.get('projects'), list) and isinstance(saved.get('needs'), list):
-        _cache.update(data=dict(saved, syncing=True, read_only=True, dry=config.dry()), at=saved['at'])
-        _loaded.set()
+    """Render a read-only preview before any Orca, tracker or GitHub calls."""
+    board = panel.saved()
+    if board and isinstance(board.get('projects'), list) and isinstance(board.get('needs'), list):
+        collect.restore_released(board)
+    else:
+        board = collect.local_preview()
+    _cache.update(data=dict(board, syncing=True, read_only=True, dry=config.dry()), at=board['at'])
+    _loaded.set()
 
 
 class PanelRequest(Handler):

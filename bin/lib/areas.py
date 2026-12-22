@@ -62,6 +62,9 @@ def skill_dir(area, repo_id=None, home=None):
             meta = front_matter(os.path.join(folder, 'SKILL.md'))
             if meta.get('area') != area:
                 raise AreaUnavailable(f"{folder}/SKILL.md says area: {meta.get('area')}, but config uses it for {area}")
+            if meta.get('contract') != str(CONTRACT):
+                raise AreaUnavailable(f"{folder}/SKILL.md says contract: {meta.get('contract')}, but this version needs "
+                                      f'contract: {CONTRACT} (reference/areas.md)')
             return folder
     raise AreaUnavailable(f'{area}: handler skill {handler.skill} not found in local/skills/ or the plugin')
 

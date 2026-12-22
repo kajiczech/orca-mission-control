@@ -162,7 +162,25 @@ def changes_since_approval(number, head, repo, approval):
 
 # --- PRs and shipping ------------------------------------------------------------------------------------------
 
-_FINAL_PRS = {}  # merged and released, or closed: these never change again
+_FINAL_PRS = {}  # Completed PRs in this collector. Only merged and released PRs survive restart.
+
+
+def restore_released(board):
+    """Reuse completed deployments across panel restarts. Closed PRs can reopen."""
+    try:
+        if os.path.getmtime(os.path.join(config.HOME, 'config.toml')) > board['at']:
+            return  # the release rules may have changed
+        restored = {}
+        for project in board['projects']:
+            repo = board.get('repos', {}).get(project.get('repo'), {}).get('github')
+            for pr in project.get('prs', []):
+                if (repo and pr.get('repo') == repo and isinstance(pr.get('number'), int)
+                        and pr.get('state') == 'MERGED' and pr.get('merge_sha')
+                        and (pr.get('release') or {}).get('state') == 'released'):
+                    restored[repo, pr['number']] = pr
+    except (AttributeError, TypeError, KeyError, OSError):
+        return  # A missing config or an incompatible snapshot must never prevent collection.
+    _FINAL_PRS.update(restored)
 
 
 def project_prs(project, errors):
@@ -475,6 +493,16 @@ def dashboard_activity(data):
                 groups[pid] = dict(group, active=True, items=[], last='')
                 data['history'].insert(0, groups[pid])
             groups[pid]['items'][:0] = pending
+
+
+def local_preview():
+    """Only local board fields. Avoid reporting zero agents, PRs or pending decisions before the first sync."""
+    rows = []
+    for project in projects.active_projects():
+        items = [{'Item': item.get('Item'), 'Phase': item.get('Phase')} for item in project.board.items
+                 if not (item.get('Phase') or '').strip().startswith('DONE')]
+        rows.append({'id': project.id, 'name': project.workflow.get('name') or project.id, 'items': items})
+    return dict(projects=rows, needs=[], local_only=True, at=time.time())
 
 
 def collect():

@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { frontDesk, open } from './worker'
 import { home, localOrca } from './runtime'
 import { origin } from './protocol'
-import { dashboardRequest, revisions, type Snapshot } from './board'
+import { dashboardRequest, revisions, trackerHosts, type Snapshot } from './board'
 import { showLink } from './browser'
 
 async function harness(titles: string[] = [], truncated = false) {
@@ -106,6 +106,21 @@ test('repository links open in Orca and reject unexpected origins and schemes', 
   for (const suffix of ['pull/12', 'commit/123abcd', 'actions/runs/42'])
     await showLink('/home', base + suffix, call)
   assert.equal(calls.length, 3)
+})
+
+test('a custom tracker opens on its own host only', async () => {
+  const calls: string[][] = []
+  const call = async (...args: string[]) => { calls.push(args) }
+  const hosts = trackerHosts({ repos: {
+    shop: { tracker: { issue_url: 'https://acme.atlassian.net/browse/{key}' } },
+    docs: { tracker: {} }, api: { tracker: null }, old: { tracker: { issue_url: 'not a url' } },
+  } })
+  assert.deepEqual(hosts, ['acme.atlassian.net'])
+  await showLink('/home', 'https://acme.atlassian.net/browse/SHOP-1', call, 8765, hosts)
+  for (const url of ['http://acme.atlassian.net/browse/SHOP-1', 'https://other.atlassian.net/browse/SHOP-1',
+    'https://user:pass@acme.atlassian.net/browse/SHOP-1'])
+    await assert.rejects(showLink('/home', url, call, 8765, hosts))
+  assert.equal(calls.length, 1)
 })
 const data: Snapshot = {
   at: 1,

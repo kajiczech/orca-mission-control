@@ -48,6 +48,15 @@ class Resolve(unittest.TestCase):
         with self.assertRaisesRegex(areas.AreaUnavailable, 'area: bugs'):
             areas.call('tracker', 'issues', 'P', home=home)
 
+    def test_handler_for_another_contract_is_refused(self):
+        home = make_home(adapter_body=ISSUES)
+        path = os.path.join(home, 'local', 'skills', 'my-tracker', 'SKILL.md')
+        text = open(path).read()
+        for other in ('contract: 2', 'version: 1'):
+            open(path, 'w').write(text.replace('contract: 1', other))
+            with self.assertRaisesRegex(areas.AreaUnavailable, 'needs contract: 1'):
+                areas.call('tracker', 'issues', 'P', home=home)
+
     def test_off_area_returns_none(self):
         home = make_home()
         self.assertIsNone(areas.skill_dir('bugs', home=home))

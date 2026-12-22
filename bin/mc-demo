@@ -3,6 +3,7 @@
 Usage: bin/mc-demo [<home>] [--port 8790] [--no-serve]
 Default home: a new temp folder. The dashboard runs with MC_DRY=1; open the printed URL in an Orca browser tab
 (`orca tab create --url <url>`). Stop it with Ctrl-C."""
+import argparse
 import os
 import sys
 import tempfile
@@ -12,14 +13,17 @@ from lib import build, demo, proc  # noqa: E402
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
-    port = int(sys.argv[sys.argv.index('--port') + 1]) if '--port' in sys.argv else 8790
-    args = [a for a in args if a != str(port)]
-    home = demo.make(args[0] if args else os.path.join(tempfile.mkdtemp(prefix='mc-demo-'), 'home'), port)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('home', nargs='?')
+    parser.add_argument('--port', type=int, default=8790)
+    parser.add_argument('--no-serve', action='store_true')
+    args = parser.parse_args()
+    port = args.port
+    home = demo.make(args.home or os.path.join(tempfile.mkdtemp(prefix='mc-demo-'), 'home'), port)
     os.environ.update(MISSION_CONTROL_HOME=home, MC_DRY='1')
     build.build(home)
     print(f'demo home: {home}')
-    if '--no-serve' in sys.argv:
+    if args.no_serve:
         return
     print(f'dashboard: http://127.0.0.1:{port}  (open it in an Orca tab: orca tab create --url http://127.0.0.1:{port})', flush=True)
     proc.exec_self(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'dashboard'), ['--port', str(port)])

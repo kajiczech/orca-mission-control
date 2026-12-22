@@ -58,6 +58,8 @@ READS = [
     ['gh', 'api', 'graphql', '-f', 'query=query($n:Int!){repository{pullRequest(number:$n){state}}}', '-F', 'n=7'],
     ['git', '-C', '/tmp', 'log', '--oneline'],
     ['git', 'status', '--porcelain'],
+    ['git', '--version'],
+    ['gh', '--version'],
     ['git', 'worktree', 'list', '--porcelain'],
     ['git', 'remote', '-v'],
     ['git', 'config', '--get', 'remote.origin.url'],

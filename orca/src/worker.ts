@@ -1,4 +1,4 @@
-import { dashboardRequest, isButtonAction } from './board'
+import { dashboardRequest, isButtonAction, trackerHosts } from './board'
 import { showLink } from './browser'
 import type { Action } from './protocol'
 import { check, home, prepareDesk, startAutomation, type State } from './runtime'
@@ -50,13 +50,14 @@ export async function frontDesk(api: OrcaWorkerApi, target: LocalTarget, setup: 
   return { terminalId, workspace: target }
 }
 
-export async function open(api: OrcaWorkerApi, action: Action, inspect = check, prepare = prepareDesk) {
+export async function open(api: OrcaWorkerApi, action: Action, inspect = check, prepare = prepareDesk,
+                           trackers: string[] = []) {
   const target = await workspace(api)
   const setup = action.kind === 'setup'
   const state = await inspect(setup, target.candidate)
   if (!setup && state.state !== 'ready') return 'Finish Setup first.'
   if (action.kind === 'link' && state.state === 'ready')
-    return showLink(target.path, action.url, undefined, state.port)
+    return showLink(target.path, action.url, undefined, state.port, trackers)
   if (!setup && action.kind !== 'desk') throw Error('Unsupported action')
   const { terminalId } = await frontDesk(api, target, setup, prepare)
   const { focused } = await api.host.call('terminal.focus', { terminalId })
@@ -72,6 +73,7 @@ export default function activate(api: OrcaWorkerApi) {
   let pipe: ReturnType<typeof startPipe> | undefined
   let busy = false
   let current: Ready | undefined
+  let trackers: string[] = []
   api.panels.handle('dashboard.request', async (request) => {
     const write = request.body !== undefined || isButtonAction(request.path)
     if (write && busy) return { status: 409, text: 'An action is already running.' }
@@ -87,7 +89,9 @@ export default function activate(api: OrcaWorkerApi) {
         pipe?.stop()
         pipe = startPipe(live)
       }
-      return await dashboardRequest(request, pipe.send)
+      const result = await dashboardRequest(request, pipe.send)
+      if (request.path === '/api') trackers = trackerHosts(JSON.parse(result.text))
+      return result
     } catch (error) {
       if (request.path === '/api' && error instanceof Error && error.name === 'TimeoutError')
         return { status: 503, text: 'Starting' }
@@ -101,7 +105,7 @@ export default function activate(api: OrcaWorkerApi) {
     if (opening) return 'Another workspace is opening.'
     opening = true
     try {
-      return await open(api, action)
+      return await open(api, action, check, prepareDesk, trackers)
     } finally {
       opening = false
     }

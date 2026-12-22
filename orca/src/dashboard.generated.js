@@ -2468,6 +2468,12 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   }
   function renderView(d) {
     renderMode(d);
+    const startup = document.getElementById("startup");
+    startup.hidden = !d.local_only;
+    if (d.local_only) {
+      startup.innerHTML = '<h2>Local projects</h2><p class="muted">Checking agents, pull requests and releases\u2026</p>' + d.projects.map((p) => `<div class="card"><h3>${esc(p.name)}</h3>${p.items.map((i) => `<div>${esc(i.Item)} <span class="pill p-mute">${esc(i.Phase)}</span></div>`).join("")}</div>`).join("");
+      return;
+    }
     renderActions(d.actions || []);
     const view = currentView(d);
     document.querySelectorAll(".views a").forEach((a) => {
@@ -3060,9 +3066,11 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       const status = d.syncing ? "Refreshing\u2026" : stale ? "Stale" : late ? "Watchdog overdue" : missing ? "Watchdog unverified" : errors.length ? "Partial" : "Live";
       document.getElementById("dot").classList.toggle("stale", status !== "Live");
       const updated = document.getElementById("updated");
-      updated.textContent = status + (d.at ? " \xB7 " + new Date(d.at * 1e3).toLocaleTimeString() : "");
+      const stamp = new Date(d.at * 1e3);
+      const when = d.syncing ? "Saved " + stamp.toLocaleString() : stamp.toLocaleTimeString();
+      updated.textContent = status + (d.at && !d.local_only ? " \xB7 " + when : "");
       updated.title = [
-        d.syncing && "Showing the last saved board. Actions resume after refresh.",
+        d.syncing && "Showing a read-only preview. Actions resume after refresh.",
         stale && "No fresh dashboard data in 90 seconds.",
         late && "Last watchdog check " + new Date(d.watchdogAt * 1e3).toLocaleTimeString(),
         missing && "No watchdog check recorded for this home.",
@@ -3109,6 +3117,8 @@ button:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 svg{display:block;flex:none}
 .wrap{max-width:1260px;margin:auto;padding:0 clamp(16px,3vw,40px) 48px}
+.wrap:has(#startup:not([hidden])) > :not(header,#startup,#err),
+.wrap:has(#startup:not([hidden])) .views{display:none!important}
 h1,h2,h3,h4,b,strong{font-weight:600}
 h1,h2,h3,h4{margin:0;line-height:1.35;letter-spacing:-.02em}
 h1{font-size:18px;white-space:nowrap;letter-spacing:-.035em}
@@ -3348,7 +3358,7 @@ body:has(#lightbox.on){overflow:hidden}
 }
 `;
   document.head.append(style);
-  document.body.innerHTML = '\n<div class="wrap">\n  <header>\n    <div class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)" /><path d="M5 11a7 7 0 0 1 11-5M19 13a7 7 0 0 1-11 5" /></svg></div>\n    <h1>Mission Control</h1>\n    <nav class="views" aria-label="Main views"><a href="#" data-view="projects">Projects</a><a href="#" data-view="reviews" id="nav-reviews">Reviews <span id="revcount" class="tc warn"></span></a><a href="#" data-view="releases" id="nav-releases">Releases</a><a href="#" data-view="history">History</a></nav>\n    <span id="mode" class="pill p-mute" style="display:none"></span>\n    <div class="updated"><span class="dot" id="dot"></span><span id="updated"><span class="spin" aria-hidden="true"></span>loading\u2026</span></div>\n  </header>\n  <div class="err" id="dry">Preview \xB7 You can browse projects and reviews. Replies, approvals and deployments are disabled.</div>\n  <div class="err" id="err"></div>\n  <div class="err" id="cap"></div>\n  <div class="stats" id="stats"></div>\n  <section><h2>Needs you</h2><div id="needs" class="needs"></div></section>\n  <nav id="tabs" class="tabs" aria-label="Projects">\n    <div class="switcher"><div class="tablist"></div><select aria-label="Select project"></select></div>\n    <div class="project-ref"></div>\n  </nav>\n  <div id="projects"></div>\n  <section id="history" style="display:none"><h2>Finished work</h2><div id="histlist"></div></section>\n  <section id="reviews" style="display:none">\n    <div class="review-heading">\n      <h2>Team reviews</h2>\n      <button id="check-reviews" type="button" disabled aria-describedby="check-status">Check for updates</button>\n      <span class="muted" id="check-status" role="status"></span>\n    </div>\n    <div id="revlist"></div>\n  </section>\n  <section id="releases" style="display:none"><div class="relhead"><h2 style="margin:0">Production releases</h2><button class="jump">Rollback \u2193</button></div><div id="rellist"></div><h2 id="rollback-title" style="margin-top:22px">Rollback</h2><div id="rollback"></div></section>\n  <section id="actions-sec"><h2>Actions</h2><div class="m" style="margin-bottom:6px">Every write Mission Control made outside this machine, newest first, with how to undo it.</div><div id="actions"></div></section>\n  <section><h2>Services and ports</h2><div id="services"></div></section>\n</div>\n';
+  document.body.innerHTML = '\n<div class="wrap">\n  <header>\n    <div class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)" /><path d="M5 11a7 7 0 0 1 11-5M19 13a7 7 0 0 1-11 5" /></svg></div>\n    <h1>Mission Control</h1>\n    <nav class="views" aria-label="Main views"><a href="#" data-view="projects">Projects</a><a href="#" data-view="reviews" id="nav-reviews">Reviews <span id="revcount" class="tc warn"></span></a><a href="#" data-view="releases" id="nav-releases">Releases</a><a href="#" data-view="history">History</a></nav>\n    <span id="mode" class="pill p-mute" style="display:none"></span>\n    <div class="updated"><span class="dot" id="dot"></span><span id="updated"><span class="spin" aria-hidden="true"></span>loading\u2026</span></div>\n  </header>\n  <section id="startup" hidden></section>\n  <div class="err" id="dry">Preview \xB7 You can browse projects and reviews. Replies, approvals and deployments are disabled.</div>\n  <div class="err" id="err"></div>\n  <div class="err" id="cap"></div>\n  <div class="stats" id="stats"></div>\n  <section><h2>Needs you</h2><div id="needs" class="needs"></div></section>\n  <nav id="tabs" class="tabs" aria-label="Projects">\n    <div class="switcher"><div class="tablist"></div><select aria-label="Select project"></select></div>\n    <div class="project-ref"></div>\n  </nav>\n  <div id="projects"></div>\n  <section id="history" style="display:none"><h2>Finished work</h2><div id="histlist"></div></section>\n  <section id="reviews" style="display:none">\n    <div class="review-heading">\n      <h2>Team reviews</h2>\n      <button id="check-reviews" type="button" disabled aria-describedby="check-status">Check for updates</button>\n      <span class="muted" id="check-status" role="status"></span>\n    </div>\n    <div id="revlist"></div>\n  </section>\n  <section id="releases" style="display:none"><div class="relhead"><h2 style="margin:0">Production releases</h2><button class="jump">Rollback \u2193</button></div><div id="rellist"></div><h2 id="rollback-title" style="margin-top:22px">Rollback</h2><div id="rollback"></div></section>\n  <section id="actions-sec"><h2>Actions</h2><div class="m" style="margin-bottom:6px">Every write Mission Control made outside this machine, newest first, with how to undo it.</div><div id="actions"></div></section>\n  <section><h2>Services and ports</h2><div id="services"></div></section>\n</div>\n';
   return start({ ...platform, shotAttribute: "data-shot" });
 }
 export {

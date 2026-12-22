@@ -18,5 +18,12 @@ def write(path, text):
         raise
 
 
+def symlink(target, path):
+    """Point path at target, replacing an older link in one step."""
+    tmp = f'{path}.{os.getpid()}.tmp'
+    os.symlink(target, tmp)
+    os.replace(tmp, path)
+
+
 def write_json(path, data, indent=None):
     write(path, json.dumps(data, indent=indent))

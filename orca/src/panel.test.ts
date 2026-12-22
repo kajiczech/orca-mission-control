@@ -161,7 +161,7 @@ async function replyScreen(extra: Record<string, unknown> = {}) {
     field().dispatchEvent(event)
   }
   const status = () => document.querySelector('.resolve .rstate')?.textContent
-  return { screen, posts, messages, field, respond, type, enter, status, need, response }
+  return { screen, data, posts, messages, field, respond, type, enter, status, need, response }
 }
 
 test('Reviews can request a scan even on an empty board and wait for confirmation', async () => {
@@ -244,6 +244,24 @@ test('Needs you opens local plans in the viewer, including a request grouped und
   assert.deepEqual(anchors.map(a => a.getAttribute('href')), [viewer, viewer, viewer, '#P-1', url])
   assert.equal(anchors[0].textContent, 'View plan ↗')
   assert.deepEqual(posts, [])
+})
+
+test('local projects appear before the first sync and are replaced by live data', async () => {
+  const { screen, data, field } = await replyScreen({
+    local_only: true, syncing: true, read_only: true,
+    projects: [{ id: 'shop', name: 'Shop', items: [{ Item: 'Cart <img>', Phase: 'DESIGN' }] }],
+  })
+  const startup = document.getElementById('startup')!
+  assert.equal(startup.hidden, false)
+  assert.ok(startup.textContent!.includes('Cart <img>'))
+  assert.ok(startup.textContent!.includes('DESIGN'))
+  assert.equal(startup.querySelector('img'), null)
+  assert.equal(field(), null)
+  Object.assign(data, { local_only: false, syncing: false, read_only: false, projects: [], at: Date.now() / 1000 })
+  await screen.refresh()
+  assert.equal(startup.hidden, true)
+  assert.equal(field().disabled, false)
+  assert.match(document.getElementById('updated')!.textContent!, /Live/)
 })
 
 test('a saved board shows its refresh status and cannot submit replies', async () => {

@@ -363,6 +363,14 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   }
   function renderView(d){
     renderMode(d);
+    const startup = document.getElementById('startup');
+    startup.hidden = !d.local_only;
+    if (d.local_only) {
+      startup.innerHTML = '<h2>Local projects</h2><p class="muted">Checking agents, pull requests and releases…</p>' +
+        d.projects.map(p => `<div class="card"><h3>${esc(p.name)}</h3>${p.items.map(i =>
+          `<div>${esc(i.Item)} <span class="pill p-mute">${esc(i.Phase)}</span></div>`).join('')}</div>`).join('');
+      return;
+    }
     renderActions(d.actions || []);
     const view = currentView(d);
     document.querySelectorAll('.views a').forEach(a => {
@@ -907,8 +915,10 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           errors.length ? 'Partial' : 'Live';
       document.getElementById('dot').classList.toggle('stale', status !== 'Live');
       const updated = document.getElementById('updated');
-      updated.textContent = status + (d.at ? ' · ' + new Date(d.at * 1000).toLocaleTimeString() : '');
-      updated.title = [d.syncing && 'Showing the last saved board. Actions resume after refresh.',
+      const stamp = new Date(d.at * 1000);
+      const when = d.syncing ? 'Saved ' + stamp.toLocaleString() : stamp.toLocaleTimeString();
+      updated.textContent = status + (d.at && !d.local_only ? ' · ' + when : '');
+      updated.title = [d.syncing && 'Showing a read-only preview. Actions resume after refresh.',
         stale && 'No fresh dashboard data in 90 seconds.',
         late && 'Last watchdog check ' + new Date(d.watchdogAt * 1000).toLocaleTimeString(),
         missing && 'No watchdog check recorded for this home.',

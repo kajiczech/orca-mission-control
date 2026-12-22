@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lib import config, panel
+from lib import collect, config, gh, panel
 
 BIN = Path(__file__).resolve().parents[1]
 
@@ -45,6 +45,7 @@ class Panel(unittest.TestCase):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
         self.enterContext(mock.patch.object(config, 'HOME', self.home.name))
+        self.enterContext(mock.patch.object(config, 'PROJECTS', str(Path(self.home.name, 'projects'))))
         self.module = runpy.run_path(str(BIN / 'dashboard'))
         self.request = self.module['PanelRequest']
 
@@ -95,13 +96,58 @@ class Panel(unittest.TestCase):
             self.request(write)
             send.assert_called_once()
 
-    def test_restart_excludes_wrong_home_and_expired_boards(self):
-        for age, home, status in [(901, config.dashboard_id(), 503), (10, 'another-home', 503),
-                                  (240, config.dashboard_id(), 200)]:
-            panel.publish({'projects': [], 'needs': []}, time.time() - age)
-            with mock.patch.object(config, 'dashboard_id', return_value=home):
+    def test_overnight_restart_uses_preview_without_refreshing_its_timestamp(self):
+        at = time.time() - 12 * 3600
+        panel.publish({'projects': [], 'needs': []}, at)
+        self.module['prime_panel']()
+        self.assertIsNone(panel.recent())
+        self.assertEqual(panel.saved()['at'], at)
+        reply = json.loads(self.request({'path': '/api'}).wfile.getvalue())
+        self.assertTrue(reply['syncing'] and reply['read_only'])
+        self.assertEqual(reply['at'], at)
+        self.assertEqual(self.request({'path': '/freeports', 'method': 'POST'}).status, 409)
+
+    def test_missing_foreign_future_or_invalid_cache_shows_local_board(self):
+        folder = Path(config.PROJECTS, 'shop')
+        folder.mkdir(parents=True)
+        (folder / 'WORKFLOW.md').write_text('---\nstatus: ACTIVE\n---\n')
+        (folder / 'board.md').write_text('| Item | Phase |\n|---|---|\n| cart | DESIGN |\n| old | DONE |\n')
+        expected = [{'id': 'shop', 'name': 'shop', 'items': [{'Item': 'cart', 'Phase': 'DESIGN'}]}]
+        for mode in ('missing', 'foreign', 'future', 'invalid'):
+            if mode != 'missing':
+                panel.publish({'projects': [], 'needs': []}, time.time() + (120 if mode == 'future' else -5))
+            if mode == 'invalid':
+                Path(panel.path()).write_text('broken')
+            home = 'another-home' if mode == 'foreign' else config.dashboard_id()
+            with mock.patch.object(config, 'dashboard_id', return_value=home), mock.patch.object(gh, 'pr_state') as read:
                 self.module['prime_panel']()
-                self.assertEqual(self.request({'path': '/api'}).status, status)
+                preview = json.loads(self.request({'path': '/api'}).wfile.getvalue())
+                self.assertEqual(preview['projects'], expected, mode)
+                self.assertTrue(preview['local_only'] and preview['syncing'] and preview['read_only'])
+                read.assert_not_called()
+                self.assertEqual(self.request({'path': '/respond', 'method': 'POST'}).status, 409)
+
+    def test_restart_only_reuses_verified_merged_releases_in_the_same_repo(self):
+        self.enterContext(mock.patch.dict(collect._FINAL_PRS, clear=True))
+        Path(config.HOME, 'config.toml').touch()
+        done = dict(number=1, repo='org/shop', state='MERGED', merge_sha='abc', release={'state': 'released'})
+        prs = [done, dict(done, number=2, state='OPEN'), dict(done, number=3, state='CLOSED'),
+               dict(done, number=4, release={'state': 'approval'}), dict(done, number=5, repo='other/shop'),
+               dict(done, number=6, merge_sha=None)]
+        data = dict(repos={'shop': {'github': 'org/shop'}}, projects=[dict(repo='shop', prs=prs)], needs=[])
+        collect.restore_released(dict(data, at=time.time() - 300))
+        self.assertFalse(collect._FINAL_PRS)
+        panel.publish(data, time.time())
+        self.module['prime_panel']()
+        project = mock.Mock()
+        project.repo.github = 'org/shop'
+        project.board.items = [{'PR': '#1 #2 #3 #4 #5 #6'}]
+        with mock.patch.object(gh, 'pr_state', return_value={'state': 'OPEN'}) as read:
+            self.assertEqual(collect.project_prs(project, {})[0], done)
+            self.assertEqual(read.call_args_list, [mock.call(n, 'org/shop') for n in range(2, 7)])
+            project.repo.github = 'other/shop'
+            collect.project_prs(project, {})
+            read.assert_any_call(1, 'other/shop')
 
     def test_only_recent_snapshots_from_this_home(self):
         panel.publish({'projects': []}, time.time())

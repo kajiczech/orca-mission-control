@@ -12,7 +12,8 @@ Every 3 minutes:
 A problem that lasts past its grace time is sent to the dispatcher terminal as one WATCHDOG message.
 The same problem is sent again every 15 minutes. After 3 deliveries it goes to watchdog.json, which the
 dashboard shows under "Needs you", and to a macOS notification. A source Orca cannot read is skipped, never
-read as "nothing there". Restarts itself in place when its code (this file, bin/autopilot, bin/lib) changes.
+read as "nothing there". Restarts itself in place when its code (this file, bin/autopilot, bin/lib) changes,
+and continues with the new runtime after a plugin update (the home's bin link).
 """
 import fcntl
 import glob
@@ -281,6 +282,12 @@ def run_autopilot():
         print(time.strftime('%H:%M'), 'autopilot failed:\n' + traceback.format_exc(), flush=True)
 
 
+def successor():
+    """The watchdog of the runtime that the panel switched this home to, or None while this one is current."""
+    script = os.path.realpath(f'{config.HOME}/bin/watchdog')
+    return script if '--panel' in sys.argv and os.path.isfile(script) and script != os.path.realpath(__file__) else None
+
+
 def save(state):
     atomic.write_json(config.WATCHDOG_STATE, state, indent=1)
 
@@ -314,6 +321,9 @@ def main():
             return
         for _ in range(POLL_S):
             time.sleep(1)
+            if script := successor():
+                print(time.strftime('%H:%M'), 'plugin updated: continuing with the new runtime', flush=True)
+                proc.exec_self(script, sys.argv[1:])
             if code_stamp() != started:
                 print(time.strftime('%H:%M'), 'watchdog code changed: reloading', flush=True)
                 proc.exec_self(os.path.realpath(__file__), sys.argv[1:])

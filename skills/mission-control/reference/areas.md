@@ -32,7 +32,7 @@ Scripts call `bin/lib/areas.call(area, command, *args, repo_id=...)`. It runs `<
 - `MISSION_CONTROL_HOME`: the home folder;
 - `MC_PLUGIN`: the plugin folder. A handler in `local/skills/` can run a shipped adapter with it, for example `os.execv(sys.executable, [sys.executable, f"{os.environ['MC_PLUGIN']}/skills/approval-bot/adapter", *sys.argv[1:]])`, and change only the text of its SKILL.md.
 
-The adapter prints one JSON value on stdout and exits 0. Any other exit, bad JSON or a wrong shape is an error (`AreaUnavailable`): the caller reports it and never reads it as "nothing there". A WRITE command runs only when its write kind is on in `[writes]` and `MC_DRY` is not set, and it is logged in `actions.jsonl`.
+The adapter prints one JSON value on stdout and exits 0. The shim is first on the adapter's PATH. It refuses `curl` to a host it does not know, so an adapter for another service makes its HTTP calls in its own language (Python: `urllib.request`). The panel opens issue links only on GitHub, Linear, Sentry and the `https` host in your tracker's `issue_url`. A handler with another `contract` number is refused. Any other exit, bad JSON or a wrong shape is an error (`AreaUnavailable`): the caller reports it and never reads it as "nothing there". A WRITE command runs only when its write kind is on in `[writes]` and `MC_DRY` is not set, and it is logged in `actions.jsonl`.
 
 | Area | Command | Kind | Output |
 |---|---|---|---|

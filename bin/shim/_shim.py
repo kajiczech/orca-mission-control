@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(SHIM))
 from lib import proc  # noqa: E402
 
 REFUSED = 97
+LOG_LIMIT = 20 * 1024 * 1024  # bytes; one older file is kept beside it
 GH_READ = {'pr': {'view', 'list', 'checks', 'diff', 'status'}, 'issue': {'view', 'list', 'status'},
            'run': {'view', 'list'}, 'repo': {'view'}, 'label': {'list'}, 'workflow': {'list', 'view'},
            'release': {'list', 'view'}, 'auth': {'status'}}
@@ -269,6 +270,8 @@ def _docker(args):
 
 def classify(tool, args, body=None):
     """('read', None) or ('write', kind). kind is a write switch, unknown, or None (local machine work)."""
+    if args == ['--version']:
+        return 'read', None
     if tool == 'gh':
         return _gh(args, body)
     if tool == 'git':
@@ -313,7 +316,7 @@ def dry_key_read(tool, args):
 
 def real_binary(tool):
     for folder in os.environ.get('PATH', '').split(os.pathsep):
-        if not folder or os.path.realpath(folder) == SHIM:
+        if not folder or proc.is_shim(folder):
             continue
         candidate = os.path.join(folder, tool)
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -325,6 +328,8 @@ def log(verdict, tool, args, kind=None):
     path = os.environ.get('MC_SHIM_LOG') or os.path.join(os.environ.get('MISSION_CONTROL_HOME') or
                                                           os.path.expanduser('~/mission-control'), 'shim.log')
     try:
+        if os.path.exists(path) and os.path.getsize(path) > LOG_LIMIT:
+            os.replace(path, path + '.1')
         with open(path, 'a', encoding='utf-8') as f:
             f.write(json.dumps({'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'verdict': verdict, 'kind': kind,
                                 'argv': [tool, *args], 'cwd': os.getcwd()}) + '\n')

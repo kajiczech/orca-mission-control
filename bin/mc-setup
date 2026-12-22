@@ -107,6 +107,18 @@ def suggest_releases(path):
             'deploy_first_candidate': first_app_hint(consumers, order)}
 
 
+def adopt():
+    """Switch the home to this runtime after an install or update. A running panel watchdog follows the link."""
+    build.ensure()
+    link, target = HOME / 'bin', Path(config.PLUGIN, 'bin')
+    if link.is_symlink() and link.readlink() == target:
+        return
+    if link.exists() and not link.is_symlink():
+        return  # a person's own folder
+    ignore.ensure(config.HOME)
+    atomic.symlink(str(target), str(link))
+
+
 def activation():
     """Bind the start button to the configuration the owner reviewed."""
     cfg = config.load()
@@ -203,7 +215,10 @@ def main():
     group.add_argument('--prepare', action='store_true')
     group.add_argument('--scaffold', action='store_true')
     group.add_argument('--start', metavar='REVISION')
+    parser.add_argument('--adopt', action='store_true', help='with --status, make this runtime the one the home uses')
     args = parser.parse_args()
+    if args.adopt and not args.status:
+        parser.error('--adopt needs --status')
     if args.suggest_releases:
         print(json.dumps(suggest_releases(args.suggest_releases)))
         return
@@ -222,6 +237,9 @@ def main():
         else:
             prepare()
     state = status()
+    if args.adopt and state in ('ready', 'playbook'):
+        adopt()
+        state = status()
     result = {'state': state}
     if state == 'ready':
         result.update(port=config.load().dashboard_port, id=config.dashboard_id(), live=panel.live() and not config.dry(),

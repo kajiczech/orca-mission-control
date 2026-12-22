@@ -50,7 +50,7 @@ export async function check(prepare = false, candidate = ''): Promise<State> {
     return { state: existsSync(join(home, 'setup-draft.toml')) ? 'resume' : 'new' }
   installed ??= provision(plugin).catch(error => { installed = undefined; throw error })
   await installed
-  const { stdout } = await execute('python3', ['-I', '-B', join(plugin, 'bin/mc-setup'), prepare ? '--prepare' : '--status'],
+  const { stdout } = await execute('python3', ['-I', '-B', join(plugin, 'bin/mc-setup'), ...(prepare ? ['--prepare'] : ['--status', '--adopt'])],
     { cwd: plugin, timeout: 10000, env: { ...process.env, ...localOrca, PATH: path, MISSION_CONTROL_HOME: home, MC_CANDIDATE: candidate } })
   return JSON.parse(stdout)
 }

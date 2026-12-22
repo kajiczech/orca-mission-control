@@ -10,10 +10,15 @@ DEFAULT_TIMEOUT_S = 30
 SHIM = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'shim')
 
 
+def is_shim(folder):
+    """Any version's shim. After an update two can be on PATH, and each would take the other for the real tool."""
+    return os.path.isfile(os.path.join(folder, '_shim.py'))
+
+
 def with_shim(env=None):
     """The environment with the shim folder first on PATH, so dry mode and write kinds hold for every child."""
     env = dict(os.environ if env is None else env)
-    parts = [p for p in env.get('PATH', '').split(os.pathsep) if p and os.path.realpath(p) != SHIM]
+    parts = [p for p in env.get('PATH', '').split(os.pathsep) if p and not is_shim(p)]
     env['PATH'] = os.pathsep.join([SHIM, *parts])
     return env
 

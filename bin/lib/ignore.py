@@ -5,7 +5,7 @@ import os
 from lib import proc
 
 ENTRIES = ('config.toml', 'setup-draft.toml', 'PLAYBOOK.md', 'local/', 'issues/', 'projects/', 'actions.jsonl',
-           'shim.log', '.cache/', '.dispatcher-terminal', '.dashboard-terminal', '.watchdog-terminal', '.wait-event.lock', '*.json', '*.tmp')
+           'shim.log', 'shim.log.1', 'bin', '.cache/', '.dispatcher-terminal', '.dashboard-terminal', '.watchdog-terminal', '.wait-event.lock', '*.json', '*.tmp')
 CHECKED = ('config.toml', 'setup-draft.toml', 'PLAYBOOK.md', 'local/x.md', 'issues/SHOP-1.md', 'projects/', 'actions.jsonl')
 MARK = '# Mission Control home: personal files'
 

@@ -6,7 +6,11 @@ Mission Control lets one developer run many pieces of work at the same time with
 
 ## Start in Orca
 
-Open a local checkout, select **Mission Control** in the sidebar and click **Setup**. Front Desk opens with your default Orca agent. It proposes a repository, checks the tools and helps you choose a tracker and approval rules. You can add other repositories and resume a partial setup. Autonomous is the default for new setups. Review the proposed permissions and choose **Start Autonomous** to start background work. The same panel follows you between workspaces.
+1. In Orca open **Settings → Plugins → Add plugin → From a Git URL** and paste `https://github.com/kajiczech/orca-mission-control`. Orca picks the newest version tag. Review the requested access, then install. In a terminal, `orca plugin install kajiczech/orca-mission-control` prints the access request and the exact command that approves it.
+2. Open a local checkout, select **Mission Control** in the sidebar and click **Setup**. Front Desk opens with your default Orca agent. It proposes a repository, checks the tools and helps you choose a tracker and approval rules. You can add other repositories and resume a partial setup.
+3. Autonomous is the default for new setups. Review the proposed permissions and choose **Start Autonomous** to start background work. The same panel follows you between workspaces.
+
+Update from **Settings → Plugins**, or with `orca plugin update kajiczech.mission-control`. The panel moves your home to the new version and the watchdog follows. Your settings and boards stay. A running dispatcher keeps its version until you restart it. Install one copy only: a second copy, for example a local build, would share the same home.
 
 The sidebar uses a trusted worker with your macOS account access. Orca asks for workspace read and write access, agent launch, and private plugin storage. The worker uses these to locate local workspaces, start and refocus Front Desk across workspaces, and run the panel through a private pipe. The sidebar needs no browser tab or web server. Review [the permission and data boundaries](SECURITY.md) before approving.
 
@@ -21,7 +25,7 @@ In **Needs you**, press **Enter** or choose **Respond** to hand the task back. T
 - **Ships it**: one pull request, CI fixes, the approval your rules ask for, the merge queue, and a release check.
 - **Asks you only when a person is needed**: a product decision, a plan sign-off, a look-and-feel test, a production approval.
 - **Shows everything on one dashboard**: what needs you, each item step by step, agents, pull requests, screenshots, the action log, cost per item.
-- **Autonomous by default**. Agents can update issues, push code, apply labels and merge under your approval rules. Leave automation stopped to preview.
+- **Autonomous by default**. Agents can update issues, push code, apply labels, merge, submit PR reviews and run release workflows under your approval rules. Leave automation stopped to preview.
 
 ## Requirements
 
@@ -113,7 +117,7 @@ The default steps are `DESIGN`, `PLAN_REVIEW`, `SIGNOFF`, `BUILDING`, `OWNER_TRY
 ## Safety
 
 - **Dry mode**: `MC_DRY=1` refuses every outside write. A PATH shim classifies every `gh`, `git`, `orca`, `curl`, `docker`, `osascript` and `security` call that finds it first on PATH (the plugin's scripts and the terminals that setup starts; see SECURITY.md).
-- **Write kinds**: New setups propose `tracker`, `push`, `label` and `merge`. Existing settings are preserved. Missing switches stay off. A refused write becomes a question on the dashboard.
+- **Write kinds**: New setups propose all six: `tracker`, `push`, `label`, `merge`, `approval` (submit PR reviews) and `release` (run workflows, manage GitHub releases). You can turn off any of them before you start. Existing settings are preserved. Missing switches stay off. A refused write becomes a question on the dashboard.
 - **Action log**: every outside write is a line in `actions.jsonl` with an undo hint; the dashboard shows the last 50.
 - **Fixed hard limits**: never push to the base branch, never `--admin`, never merge over red checks, never put the self-approve label on a PR that touches a protected path or a gate file. Your local files can add limits, never remove these; `mc-build` refuses a playbook without them.
 - **Keys**: in the macOS keychain only; see [SECURITY.md](SECURITY.md).

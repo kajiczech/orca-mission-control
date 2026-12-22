@@ -24,11 +24,17 @@ export type Snapshot = {
   needs: Entry[]
   releases: Deployment[]
   history: unknown[]
+  repos?: Record<string, { tracker?: { issue_url?: string } | null }>
   projects: { id: string; name: string; items: Task[]; workers?: Worker[] }[]
 }
 
 export function get(path: string, timeout: number, send: typeof fetch) {
   return send(origin + path, { redirect: 'error', signal: AbortSignal.timeout(timeout) })
+}
+// A custom tracker handler names its own site. Only that exact host may open besides the built-in ones.
+export function trackerHosts(data: Pick<Snapshot, 'repos'>) {
+  return Object.values(data.repos || {}).flatMap(({ tracker }) =>
+    tracker?.issue_url && URL.canParse(tracker.issue_url) ? [new URL(tracker.issue_url).host] : [])
 }
 function revision(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
