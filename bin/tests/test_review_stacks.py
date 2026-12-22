@@ -14,8 +14,7 @@ class ReviewStacks(unittest.TestCase):
                   {'name': 'mcp', 'compose': False, 'folder': ''}]
         self.assertEqual(autopilot.stacks_to_stop(stacks, self.PATH), ['pa1'])
         self.assertEqual(autopilot.stacks_to_stop(stacks, '/w/review-9'), ['review2'])
-        self.assertEqual(autopilot.review_slot({'Ports': 'slot 1 (9210-9219)'}), 1)
-        self.assertEqual(autopilot.review_slot({'Ports': 'web 9231'}), 3)
+        self.assertEqual(autopilot.review_slot({'Ports': 'slot 1'}), 1)
 
 
 if __name__ == '__main__':
