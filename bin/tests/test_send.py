@@ -19,7 +19,7 @@ class Send(unittest.TestCase):
         self.run.return_value = answer({'send': {'handle': 'term_1', 'accepted': True}, 'warnings': []})
         orca.send('term_1', 'hello')
         self.assertEqual(self.run.call_args.args[0],
-                         ['orca', 'terminal', 'send', '--terminal', 'term_1', '--text', 'hello', '--enter', '--json'])
+                         ['orca', 'terminal', 'send', '--terminal', 'term_1', '--text', '[Mission Control] hello', '--enter', '--json'])
 
     def test_refused_text_and_an_unknown_outcome_differ(self):
         for result in ({'send': {'accepted': False}}, {}):

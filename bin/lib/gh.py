@@ -158,7 +158,8 @@ def contains(sha, commit, repo):
 
 
 def later_deploy_runs(merge_sha, repo, base, settings):
-    """A merge queue pushes several commits at once, so the deploy often runs on a later base-branch commit."""
+    """The deploy runs that hold the merge, or None when a day passed without one: nothing is left to wait for.
+    A merge queue pushes several commits at once, so the deploy often runs on a later base-branch commit."""
     date = api(repo_path(f'commits/{merge_sha}', repo))['commit']['committer']['date']
     # GitHub lists newest first. Anchor the search at merge time so recent unrelated
     # runs cannot displace the batch that actually shipped this PR.
@@ -179,6 +180,8 @@ def later_deploy_runs(merge_sha, repo, base, settings):
             if len({r['head_sha'] for r in found}) > 1:
                 found.pop()
                 break
+    if not found and datetime.now(start.tzinfo) > end:
+        return None
     return found
 
 
@@ -210,6 +213,8 @@ def _release_state(pr, settings, base):
                 if pattern.search(r['name'])]
         if not runs:
             runs = later_deploy_runs(pr['merge_sha'], repo, base, settings)
+            if runs is None:
+                return {'state': 'released', 'url': pr.get('url'), 'run_id': None}
     except (GhError, KeyError, TypeError):
         return {'state': 'unknown', 'url': pr.get('url'), 'run_id': None}
     if runs and pr.get('paths') is None and pr.get('number'):
@@ -266,6 +271,8 @@ def release_from_runs(runs, pr, settings):
     waiting = sorted((r for r in runs if r['status'] == 'waiting'),
                      key=lambda r: not any(p.search(r.get('name') or '') for p in first))
     running = [r for r in runs if r['status'] != 'completed']
+    if all(r['conclusion'] == 'cancelled' for r in runs if r['status'] == 'completed') and not waiting and not running:
+        running = runs  # a newer push took over: its run ships this change
     for state, group in (('failed', failed), ('approval', waiting), ('releasing', running), ('released', runs)):
         if group:
             return {'state': state, 'url': group[0]['html_url'], 'run_id': group[0].get('id'), 'name': group[0].get('name'),

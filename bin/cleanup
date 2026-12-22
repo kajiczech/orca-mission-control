@@ -8,7 +8,8 @@ Usage:
   bin/cleanup --apply-all     remove every SAFE worktree, also ones Mission Control does not own (only after the owner says yes)
   bin/cleanup --ports         report the local dev servers; with --apply stop the STALE ones (free unused ports)
 
-SAFE means: no uncommitted or untracked change (submodules included), no commit that is missing from the remote,
+SAFE means: no uncommitted or untracked change (submodules included; ignored files do not count), no commit that is
+missing from the remote, no lock and no other worktree inside,
 and the branch's PR is MERGED or CLOSED (or the branch is already inside the base branch). Anything else is kept.
 Removing a worktree deletes the whole folder and the local branch when its PR merged.
 
@@ -81,14 +82,15 @@ def remove(row, prs, known_to_orca, repo):
         elif machine.agents_in(path):
             return 'kept: an agent session runs in it'
         else:
-            proc.check(['git', 'worktree', 'remove', '--force', '--force', path], cwd=repo.checkout, timeout=300)
+            proc.check(['git', 'worktree', 'remove', '--force', path], cwd=repo.checkout, timeout=300)
     except proc.CommandFailed as error:
         machine.git('worktree', 'prune', cwd=repo.checkout)
         if os.path.isdir(path):
             return f'FAILED: {str(error)[:200]}'
     pr = prs.get(branch or '')
     if branch and pr and pr['state'] == 'MERGED':
-        machine.delete_branch(branch, repo.checkout)
+        if not machine.delete_branch(branch, repo.checkout, pr):
+            return f'removed; branch {branch} kept: it has a commit that is nowhere else'
     return 'removed'
 
 

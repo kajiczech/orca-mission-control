@@ -1,5 +1,6 @@
 """A finished item's workspace closes, and never with work that exists nowhere else. Uses real git repositories."""
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -17,8 +18,8 @@ def pr(state='MERGED', branch='feature', number=7, head=''):
 
 
 class Finished(unittest.TestCase):
-    def verdict(self, prs, phase='SHIP_CHECK', branch='feature', name='cart'):
-        return closing.finished({'Item': name, '_phase': {'phase': phase}}, prs, branch)
+    def verdict(self, prs, phase='SHIP_CHECK', branch='feature', name='cart', side=None):
+        return closing.finished({'Item': name, '_phase': {'phase': phase, 'side': side}}, prs, branch)
 
     def test_open_items_stay(self):
         self.assertEqual(self.verdict([]), (None, None))
@@ -27,9 +28,15 @@ class Finished(unittest.TestCase):
         self.assertEqual(self.verdict([pr(), None], 'DONE')[0], 'wait')
 
     def test_ended_prs_close_the_workspace_of_their_branch(self):
-        own = pr('CLOSED', number=2)
+        own = pr(number=2)
         self.assertEqual(self.verdict([own, pr(branch='infra')]), ('close', own))
         self.assertEqual(self.verdict([pr(branch='infra')])[0], 'wait')
+
+    def test_an_open_question_or_an_abandoned_pr_keeps_the_workspace(self):
+        self.assertEqual(self.verdict([pr()], 'BUILDING', side='BLOCKED_OWNER')[0], 'wait')
+        self.assertEqual(self.verdict([pr('CLOSED')], 'BUILDING')[0], 'wait')
+        self.assertEqual(self.verdict([pr('CLOSED')], 'DONE')[0], 'close')
+        self.assertEqual(self.verdict([pr('CLOSED')], 'READY', name='review-7', side='READY')[0], 'close')
 
     def test_detached_review_checkout_matches_by_number(self):
         found = pr(branch='theirs')
@@ -72,6 +79,26 @@ class InUse(unittest.TestCase):
         self.shell['lastOutputAt'] = time.time() * 1000
         self.assertIsNotNone(closing.command_running('/w'))
         self.idle.return_value = 1
+        self.assertIsNone(closing.command_running('/w'))
+
+    def test_one_busy_session_or_terminal_among_quiet_ones_holds_it(self):
+        self.sessions.return_value = [self.session, {**self.session, 'state': 'working'}]
+        self.assertIsNotNone(closing.agent_at_work('/w'))
+        self.sessions.return_value = [self.session, {**self.session, 'updatedAt': time.time() * 1000}]
+        self.assertIsNotNone(closing.agent_at_work('/w'))
+        self.terminals.return_value = [self.shell, {**self.shell, 'lastOutputAt': time.time() * 1000}]
+        self.assertIsNotNone(closing.command_running('/w'))
+
+    def test_an_agent_terminal_is_no_shell_and_holds_only_while_it_works(self):
+        self.terminals.return_value = [self.shell, {'agentIdentity': 'claude', 'lastOutputAt': time.time() * 1000}]
+        self.assertIsNone(closing.command_running('/w'))
+        with mock.patch.object(orca, 'terminal_agent_state', return_value='done'):
+            self.assertIsNone(closing.agent_at_work('/w'))
+
+    def test_a_program_in_a_terminal_outside_orca_holds_it(self):
+        self.terminals.return_value = []
+        self.assertIsNotNone(closing.command_running('/w'))
+        self.idle.return_value = 0
         self.assertIsNone(closing.command_running('/w'))
 
 
@@ -166,6 +193,42 @@ class SafeToRemove(unittest.TestCase):
         self.assertEqual(self.verdict(None), 'KEEP')
         self.git(library, 'branch', '-q', '-D', 'local')
         self.assertEqual(self.verdict(None), 'SAFE')
+
+    def test_hidden_work_stays(self):
+        self.git(self.repo, 'config', 'status.showUntrackedFiles', 'no')
+        with open(f'{self.path}/new.txt', 'w') as f:
+            f.write('x')
+        self.assertEqual(self.verdict(None, done=True), 'KEEP')
+        os.remove(f'{self.path}/new.txt')
+        with open(self.git(self.path, 'rev-parse', '--git-common-dir') + '/info/exclude', 'a') as f:
+            f.write('nested\n')
+        self.git(self.path, 'worktree', 'add', '-q', '-b', 'inner', f'{self.path}/nested', 'origin/main')
+        self.assertEqual(self.verdict(None, done=True), 'KEEP')
+        self.git(self.path, 'worktree', 'remove', '--force', '--force', f'{self.path}/nested')
+        self.assertEqual(self.verdict(None, done=True), 'SAFE')
+        self.git(self.repo, 'worktree', 'lock', self.path)
+        self.assertEqual(self.verdict(None, done=True), 'KEEP')
+
+    def test_work_in_a_submodule_with_an_accent_stays(self):
+        self.git(self.path, 'submodule', '--quiet', 'add', os.path.dirname(self.origin) + '/library', 'módulo')
+        self.git(self.path, 'commit', '-q', '-m', 'module')
+        self.publish('refs/heads/feature')
+        self.git(self.path, 'fetch', '-q')
+        self.assertEqual(self.verdict(None, done=True), 'SAFE')
+        self.commit(f'{self.path}/módulo')
+        self.git(f'{self.path}/módulo', 'branch', 'local')
+        self.git(f'{self.path}/módulo', 'checkout', '-q', '--detach', 'origin/main')
+        self.assertEqual(self.verdict(None, done=True), 'KEEP')
+
+    def test_a_missing_folder_never_deletes_an_unpushed_branch(self):
+        head = self.commit()
+        shutil.rmtree(self.path)
+        self.assertEqual(self.verdict(None, done=True), 'SAFE')
+        self.git(self.repo, 'worktree', 'prune')
+        self.assertFalse(machine.delete_branch('feature', self.repo, pr(head='0' * 40)))
+        self.assertIn('feature', self.git(self.repo, 'branch', '--contains', head))
+        self.assertTrue(machine.delete_branch('feature', self.repo, pr(head=head)))
+        self.assertEqual(self.git(self.repo, 'branch', '--list', 'feature'), '')
 
 
 if __name__ == '__main__':

@@ -145,6 +145,32 @@ class Reminders(unittest.TestCase):
         self.problems.return_value = ({}, None)
         self.assertEqual(self.w.tick(self.state)['alerts'], [])
 
+    def test_an_escalated_problem_is_sent_every_few_hours_only(self):
+        self.state['seen'] = {}
+        for _ in range(20 * 24):  # a day of ticks
+            self.tick(True)
+            self.now.return_value += self.w.POLL_S
+        self.assertLessEqual(sum('drift' in call.args[1] for call in self.send.call_args_list), 3 + 6)
+        self.notify.assert_called_once()
+
+    def test_one_unreadable_snapshot_keeps_the_findings_for_a_while(self):
+        with mock.patch.object(self.w, 'drift_data', side_effect=[{'x': 1}, None, None]), \
+                mock.patch.object(self.w, 'drift_findings', return_value={'k': ('drift', 'x')}):
+            self.assertEqual(self.w.drift(), {'k': ('drift', 'x')})
+            self.assertEqual(self.w.drift(), {'k': ('drift', 'x')})
+            self.now.return_value += self.w.DRIFT_KEEP_S
+            self.assertEqual(self.w.drift(), {})
+
+    def test_chats_are_read_before_the_autopilot_can_close_one(self):
+        order = []
+        with mock.patch.object(self.w, 'read_owner_chats', side_effect=lambda: order.append('read')), \
+                mock.patch.object(self.w, 'run_autopilot', side_effect=lambda: order.append('close')), \
+                mock.patch.object(self.w, 'tick', return_value={'seen': {}}), mock.patch.object(self.w, 'keep_playbook'), \
+                mock.patch.object(self.w, 'save'), mock.patch.object(self.w, 'dry', return_value=False), \
+                mock.patch('sys.argv', ['watchdog', '--once', '--panel']), mock.patch('builtins.print'):
+            self.w.main()
+        self.assertEqual(order, ['read', 'close'])
+
     def test_dispatcher_outage_can_still_escalate(self):
         self.problems.return_value = ({'dispatcher:ambiguous': ('idle', 'duplicate')}, None)
         for _ in range(4):

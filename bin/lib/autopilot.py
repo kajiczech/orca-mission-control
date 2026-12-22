@@ -236,6 +236,8 @@ def close_finished(t):
         with t.attempt(duty, project, item):
             name, path, numbers = item.get('Item', ''), item['_path'], projects.pr_numbers(item)
             done = item['_phase']['phase'] == 'DONE'
+            if project.id == 'REVIEWS' and not path and not done and not t.snap.failed('worktrees'):
+                close_review_without_workspace(t, project, item, numbers)
             if not path or not (numbers or done) or any(i['_path'] == path and i is not item for i in open_items):
                 continue
             if str(item.get('Phase') or '').strip().startswith('OWNER_TRY'):
@@ -248,23 +250,48 @@ def close_finished(t):
                 close_workspace(t, project, item, detail, key)
 
 
+def close_review_without_workspace(t, project, item, numbers):
+    prs = [t.pr(n, project) for n in numbers]
+    if prs and all(pr and pr['state'] in ('MERGED', 'CLOSED') for pr in prs):
+        reason = f"PR #{prs[-1]['number']} {prs[-1]['state'].lower()}"
+        if not t.apply:
+            t.plan(project.id, item['Item'], 'close_finished', f'{reason}: mark DONE')
+        elif result := finish_review(project, item['Item'], reason):
+            t.event(project.id, item['Item'], 'close_finished', 'finish the review', result)
+
+
+def finish_review(project, name, reason):
+    """The PR ended, so the row is DONE whatever else changed in it meanwhile. None when the board refuses."""
+    if not projects.set_phase(project.path('board.md'), name, f'DONE ({reason}; autopilot cleaned)'):
+        return None
+    delete_review_files(project, name)
+    return 'guide, screenshots deleted; row DONE'
+
+
 def close_workspace(t, project, item, pr, key):
     """Close the workspace with its agent, servers and stacks. Keep it, and say why, when work could be lost."""
     duty, name, path = 'close_finished', item.get('Item', ''), item['_path']
     review = project.id == 'REVIEWS'
     done = item['_phase']['phase'] == 'DONE'
 
-    def blocked():
+    def stays(why):
+        if t.apply and t.state.skips.get(key) != why:
+            t.tell(f'{name} is finished but its workspace {path} stays open: {why}. Resolve it or ask the owner; '
+                   'never force the removal.')
+        t.skip(project.id, name, duty, key, why)
+
+    def held(*checks):
         verdict, why = machine.safe_verdict(path, pr, project.repo.base, done)
         if verdict != 'SAFE':
-            if t.apply and t.state.skips.get(key) != why:
-                t.tell(f'{name} is finished but its workspace {path} stays open: {why}. Resolve it or ask the owner; '
-                       'never force the removal.')
-            return why
-        return closing.agent_at_work(path)
+            stays(why)
+            return True
+        if why := next(filter(None, (check(path) for check in checks)), None):
+            t.skip(project.id, name, duty, key, why)
+        return bool(why)
 
-    if why := blocked():
-        t.skip(project.id, name, duty, key, why)
+    # Servers run in terminals, so a command counts before the stop only when it outlived the last stop.
+    outlived = [closing.command_running] if t.state.skips.get(key) == closing.COMMAND else []
+    if held(closing.agent_at_work, *outlived):
         return
     reads = machine_reads(t, project, item, duty, key)
     if reads is None:
@@ -281,30 +308,32 @@ def close_workspace(t, project, item, pr, key):
             planned.append(f'delete plans/{name}.md and screenshots/{name}/ and mark DONE')
         t.plan(project.id, name, duty, f"{reason}: " + '; '.join(planned))
         return
-    if why := blocked():  # the machine reads take a while: look again before the first change
-        t.skip(project.id, name, duty, key, why)
+    if held(closing.agent_at_work):  # the machine reads take a while: look again before the first change
         return
     results = stop_servers(servers)
     for down in downs:
         machine.compose_down(down, volumes=review)
         results.append(f'{down} down')
-    if why := closing.command_running(path):
-        t.skip(project.id, name, duty, key, why)
+    # Stopping takes minutes, and somebody can work in the folder meanwhile.
+    if held(closing.agent_at_work, closing.command_running):
+        if results:
+            t.event(project.id, name, duty, 'stop servers', '; '.join(results))
         return
     branch = t.snap.branch(path)
-    orca.worktree_rm(path)
+    try:
+        orca.worktree_rm(path)
+    except orca.OrcaError as error:
+        stays(f'Orca could not remove it: {str(error)[:160]}')
+        return
     for _, other in t.items():
         if other['_path'] == path:
             other['_path'] = None  # gone: no later duty of this tick may look for it
     results.append('workspace closed')
-    if branch and machine.delete_branch(branch, project.repo.checkout).returncode == 0:
-        results.append(f'local branch {branch} deleted')
+    if branch:
+        deleted = machine.delete_branch(branch, project.repo.checkout, pr)
+        results.append(f"local branch {branch} {'deleted' if deleted else 'kept: it has a commit that is nowhere else'}")
     if review:
-        if not done and not projects.set_phase(project.path('board.md'), name, f'DONE ({reason}; autopilot cleaned)', expected=item):
-            t.skip(project.id, name, duty, key, 'review row changed, kept guide and screenshots')
-            return
-        delete_review_files(project, name)
-        results.append('guide, screenshots deleted; row DONE')
+        results.append(finish_review(project, name, reason) or 'the board refused the DONE phase: set it by hand')
     t.event(project.id, name, duty, 'free the machine', '; '.join(results))
     t.tell(f"{name}: {reason}; autopilot freed the machine ({'; '.join(results)}).")
 
@@ -335,7 +364,8 @@ def item_agent(t):
                 # A session given a later step is in the list twice: its newest entry decides.
                 before = kept[:n]
                 newer = any(k['run'] == w['run'] for k, _ in before) and all(s is not session for _, s in before)
-                if newer and workspaces.settled(w) and session.get('state') == 'done':
+                if newer and workspaces.settled(w) and session.get('state') == 'done' \
+                        and closing.quiet(session.get('updatedAt'), closing.AGENT_QUIET_S):
                     act_once(t, project, name, duty, w, 'close the replaced agent', orca.worker_release)
 
 
@@ -404,11 +434,24 @@ def label_and_queue(t):
                 if not pr or pr['state'] != 'OPEN':
                     continue
                 found = shipping.ship_status(project, item, number, fresh=True)
+                report_pins(t, project, name, number, found.get('pins'))
                 if found['action'] is None:
                     why = found['label_blockers'] + [f'queue: {b}' for b in found['queue_blockers']]
                     t.note(project.id, name, duty, f"#{number}: no action: {'; '.join(why)}")
                     continue
                 ship(t, project, name, number, found['action'], found['facts'], found['label'])
+
+
+def report_pins(t, project, name, number, pins):
+    """The gate can say PASS already, so only this message makes somebody run the step again."""
+    key, why = f'pins:{project.repo.github}:{number}', '; '.join(pins or ())
+    if not why:
+        t.state.skips.pop(key, None)
+        return
+    if t.apply and t.state.skips.get(key) != why:
+        t.tell(f'{name} #{number} is held: {why}. Tell its item agent to run the step again as the playbook says '
+               '(Pinned model), fix the findings and record the gate with bin/mc-update.')
+    t.skip(project.id, name, 'label_and_queue', key, why)
 
 
 def ship(t, project, name, number, action, facts, label):
@@ -553,7 +596,7 @@ def send_tells(t):
         orca.send(orca.dispatcher_target(), 'AUTOPILOT (automatic, facts): ' + ' | '.join(tells))
         t.state.pending_tells = []
     except orca.OrcaError as error:
-        t.state.pending_tells = tells[-20:]
+        t.state.pending_tells = tells[-200:]
         t.lines.append(f'tell failed, kept for the next tick: {str(error)[:120]}')
 
 

@@ -1,7 +1,9 @@
 """Self-check findings against the tracker area, and the tracker read in collect (through a fake adapter)."""
+import json
 import os
 import stat
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -67,6 +69,7 @@ class BoardAgainstReality(unittest.TestCase):
 
     def test_a_log_line_newer_than_the_row(self):
         for event, expected in (('2026-03-01 09:00 built', ['row-behind-log']), ('no date', ['row-behind-log']),
+                                ('2026-03-02 11:00 later', []), ('2026-03-02 9:05 built', ['row-behind-log']),
                                 ('2026-03-02 10:00 owner decided: one PR', [])):
             row = {'Last event': event, '_latest': self.LOG}
             self.assertEqual(keys(data(phase='BUILDING', **row)), expected, event)
@@ -76,13 +79,36 @@ class BoardAgainstReality(unittest.TestCase):
     def test_a_done_item_with_a_workspace(self):
         done = data(phase='DONE', state='DONE', path='/w/a')
         self.assertIn('workspace-left', keys(done))
-        done['projects'][0]['items'].append({'Item': 'b', 'Phase': 'BUILDING', '_path': '/w/a'})
+        other = {'Item': 'b', 'Phase': 'BUILDING', '_path': '/w/b'}
+        done['projects'].append({'id': 'Q', 'items': [other], 'workers': [], 'tracker_project': 'Q', 'issues': None})
+        self.assertIn('workspace-left', keys(done))
+        other['_path'] = '/w/a'
         self.assertNotIn('workspace-left', keys(done))
+
+    def test_a_merged_item_with_a_workspace_and_a_released_one_that_is_not_done(self):
+        found = data(phase='SHIP_CHECK (from GitHub; board: SHEPHERD)', path='/w/a', PR='#1')
+        pull = {'number': 1, 'state': 'MERGED', 'release': {'state': 'releasing'}}
+        found['projects'][0]['prs'] = [pull]
+        self.assertEqual(keys(found), ['workspace-left'])
+        found['projects'][0]['items'][0]['_path'] = None
+        self.assertEqual(keys(found), [])
+        pull['release']['state'] = 'released'
+        self.assertEqual(keys(found), ['released'])
+
+    def test_no_text_changes_by_itself(self):
+        found = {'projects': [], 'needs': [{'id': 'ask:1', 'kind': 'ask', 'text': 'Pick', 'since': '2026-03-01 10:00'}]}
+        found['projects'].append({'id': 'REVIEWS', 'items': [], 'workers': [], 'log': ['2026-03-01 9:00 REVIEWS intake']})
+        first, later = (selfcheck.findings(found, now=1_790_000_000 + hours * 3600) for hours in (0, 5))
+        self.assertEqual(len(first), 2)
+        self.assertEqual(first, later)
 
     def test_an_open_item_past_the_worker_steps_keeps_an_agent(self):
         self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a')), ['no-agent'])
         self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', workers=[{'item': 'a'}])), [])
         self.assertEqual(keys(data(phase='SHIP_CHECK', path='/w/a')), [])
+        self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', _open_chat=True)), [])
+        self.assertEqual(keys(data(phase='BUILDING', path='/w/a')), [])  # the stalled rule of the watchdog
+        self.assertEqual(keys(data(phase='SHEPHERD')), [])
 
     def test_a_row_that_names_a_closed_agent(self):
         cell = {'Workers (dispatch ids)': 'ctx_1 (item agent, live)'}
@@ -94,6 +120,20 @@ class BoardAgainstReality(unittest.TestCase):
         found = data(phase='BUILDING')
         found['projects'][0]['bad_lines'] = {'gates.jsonl': 3}
         self.assertEqual(keys(found), ['bad-lines'])
+
+    def test_only_wrong_lines_of_the_last_day_count(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        project = mock.Mock(path=lambda name: f'{folder}/{name}')
+        old, new = '2020-01-01 10:00', time.strftime('%Y-%m-%d %H:%M')
+        good = {'item': 'a', 'step': 'REVIEW', 'verdict': 'PASS'}
+        def count(*rows):
+            with open(f'{folder}/gates.jsonl', 'w') as f:
+                f.write('\n'.join(row if isinstance(row, str) else json.dumps(row) for row in rows) + '\n')
+            return collect.bad_lines(project, 'gates.jsonl')
+        self.assertEqual(count('{broken', {**good, 'time': old}), 0)
+        self.assertEqual(count({**good, 'time': old}, '{broken'), 1)
+        self.assertEqual(count({**good, 'time': old, 'verdict': 'OK'}, {**good, 'time': new, 'verdict': 'OK'}, {**good, 'time': new}), 1)
+        self.assertEqual(collect.bad_lines(project, 'needs.jsonl'), 0)
 
     def test_a_failed_orca_read_reports_no_missing_agent(self):
         self.assertEqual(keys({**data(phase='SHEPHERD', path='/w/a'), 'errors': {'workers:run_1': 'offline'}}), [])

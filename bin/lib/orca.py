@@ -148,10 +148,13 @@ def agent_target(handle):
     return handle
 
 
+SENDER = '[Mission Control]'  # marks text that a script or the dispatcher types, so it is never read as the owner's words
+
+
 def send(handle, text):
     """Deliver text to an agent or raise: Refused when Orca did not type it, OrcaError when the outcome is unknown.
     Resolve the handle with dispatcher_target or agent_target first."""
-    result = call('terminal', 'send', '--terminal', handle, '--text', text, '--enter')
+    result = call('terminal', 'send', '--terminal', handle, '--text', f'{SENDER} {text}', '--enter')
     if (result.get('send') or {}).get('accepted') is not True:
         raise Refused('Orca did not accept the message')
 

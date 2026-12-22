@@ -176,9 +176,10 @@ def ship_status(project, item, number, fresh=False):
             _SHIP_CACHE[(repo, project.repo_id, number)] = cached
     _, facts, settings, verdict = cached
     gates = project.gates()
+    pins = critics.blockers(item, gates)
     found = decide(facts, item, gates, allowed(project, number, settings), project.allows('merge_queue'), settings,
-                   project.workflow.get('human_test_default'), verdict, critics.blockers(item, gates))
-    return {**found, 'facts': facts, 'label': settings['label']}
+                   project.workflow.get('human_test_default'), verdict, pins)
+    return {**found, 'pins': pins, 'facts': facts, 'label': settings['label']}
 
 
 def approval_verdict(repo_id, number, settings):

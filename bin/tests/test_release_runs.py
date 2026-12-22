@@ -1,4 +1,5 @@
 """Which deploy runs concern a PR: apps[].workflow_name and run_filters in the releases settings."""
+from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,27 @@ class Superseded(unittest.TestCase):
         with patch.object(gh, 'api') as api:
             self.assertFalse(gh.superseded({'workflow_id': 1, 'conclusion': 'success'}, 'merged', 'o/r', 'main'))
         api.assert_not_called()
+
+
+class NothingShipped(unittest.TestCase):
+    PR = {'repo': 'o/r', 'merge_sha': 'm', 'url': 'u'}
+
+    def test_a_cancelled_deploy_alone_is_not_released(self):
+        def state(*conclusions):
+            runs = [{'status': 'completed', 'conclusion': c, 'html_url': 'x', 'name': 'deploy'} for c in conclusions]
+            return gh.release_from_runs(runs, self.PR, {})['state']
+        self.assertEqual(state('cancelled'), 'releasing')
+        self.assertEqual(state('cancelled', 'success'), 'released')
+        self.assertEqual(state('cancelled', 'failure'), 'failed')
+
+    def test_a_merge_that_started_no_deploy_is_finished_after_a_day(self):
+        for age_h, expected in ((2, 'releasing'), (30, 'released')):
+            merged = (datetime.now(timezone.utc) - timedelta(hours=age_h)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            def api(path, paginate=False):
+                empty = {'workflow_runs': [], 'total_count': 0}
+                return {'commit': {'committer': {'date': merged}}} if '/commits/' in path else [empty] if paginate else empty
+            with self.subTest(age_h), patch.object(gh, 'api', side_effect=api):
+                self.assertEqual(gh._release_state({**self.PR, 'number': 1}, {'x': 1}, 'main')['state'], expected)
 
 
 class MergeQueueHistory(unittest.TestCase):

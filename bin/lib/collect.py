@@ -189,6 +189,7 @@ def phase_from_prs(item, by_number):
     else:
         return
     if fact in phases.ORDER and phases.ORDER.index(fact) > item['_phase']['index']:
+        item['_board_step'] = item['_phase']['phase']  # an ask names the step that the board had
         item['Phase'] = f"{fact} (from GitHub; board: {item.get('Phase', '')})"
         item['_phase'] = phases.parse(item['Phase'])
 
@@ -198,23 +199,28 @@ def item_keys(item):
     return [k for k in keys + [f'#{n}' for n in projects.pr_numbers(item)] if k]
 
 
+def dated(line):
+    """{at, text} of a line that starts with its time, or None."""
+    at = projects.stamp(line)
+    return {'at': at, 'text': line.split(None, 2)[2] if len(line.split(None, 2)) > 2 else ''} if at else None
+
+
 def latest_logs(items, log):
     """Per item, the newest dated log line about it. A line belongs to the item it names first (by name, issue key
     or PR number). The dispatcher often appends to the log without rewriting the row, so the row alone goes stale."""
     patterns = [(item, re.compile('|'.join(re.escape(k) + r'(?![\w-])' for k in item_keys(item)))) for item in items]
     latest = {}
     for line in log:
-        match = re.match(r'(\d{4}-\d\d-\d\d \d{1,2}:\d\d)\s*(.*)', line)
-        hits = [(m.start(), id(item)) for item, pattern in patterns if (m := pattern.search(line))] if match else []
+        event = dated(line)
+        hits = [(m.start(), id(item)) for item, pattern in patterns if (m := pattern.search(line))] if event else []
         if hits:
-            latest[min(hits)[1]] = {'at': match.group(1), 'text': match.group(2)}
+            latest[min(hits)[1]] = event
     return latest
 
 
 def newest_event(item, logged):
     """The row's Last event or the newest log line about the item, whichever is later."""
-    match = re.match(r'(\d{4}-\d\d-\d\d \d{1,2}:\d\d)\s*(.*)', str(item.get('Last event') or ''))
-    row = {'at': match.group(1), 'text': match.group(2)} if match else None
+    row = dated(str(item.get('Last event') or ''))
     if row and (not logged or row['at'] >= logged['at']):
         return row
     return logged
@@ -285,13 +291,18 @@ def services(snap, items, errors):
 # --- needs -----------------------------------------------------------------------------------------------------
 
 def bad_lines(project, name):
-    """How many lines of a gates or needs file no reader can use. Of the gates only the last day counts: the file is
-    append only, so an old wrong line cannot be repaired."""
-    rows, bad = projects.read_lines(project.path(name))
-    if name == 'gates.jsonl':
-        yesterday = time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() - 86400))
-        bad += sum((g.get('verdict') not in projects.VERDICTS or not g.get('step')) and str(g.get('time')) >= yesterday
-                   for g in rows)
+    """How many lines of the last day in a gates or needs file no reader can use. An old wrong line cannot be repaired,
+    because the file is append only. A line without a time is as old as the next line that has one."""
+    file = project.path(name)
+    if not os.path.isfile(file):
+        return 0
+    after, bad = time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(file))), 0
+    yesterday = time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() - 86400))
+    for row in reversed(projects.parsed_lines(file)):
+        after = projects.stamp((row or {}).get('time')) or after
+        if after < yesterday:
+            break
+        bad += row is None or (name == 'gates.jsonl' and (row.get('verdict') not in projects.VERDICTS or not row.get('step')))
     return bad
 
 
@@ -343,7 +354,7 @@ def build_needs(data, alerts):
     for pid, row in rows:
         by_project.setdefault(pid, []).append(row)
     for pid, requests in by_project.items():
-        steps = {it['Item']: it['_phase']['phase'] for p, it in project_items if p == pid}
+        steps = {it['Item']: it.get('_board_step') or it['_phase']['phase'] for p, it in project_items if p == pid}
         entries += needs.ask_entries(pid, requests, {it: t for (p, it), t in since.items() if p == pid}, steps)
     entries += needs.watchdog_entries(alerts)
     resolved = {(pid, key) for pid, requests in by_project.items() for key in needs.resolved_ids(requests)}

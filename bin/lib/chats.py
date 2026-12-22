@@ -7,6 +7,7 @@ A message can reach the dispatcher twice. It is lost only when nothing reads the
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import os
 import re
 import time
@@ -17,7 +18,7 @@ ANSWER_CHARS = 3000
 FORGET_AFTER_MS = 30 * 86400 * 1000
 
 # Orca, Claude Code, autopilot and the watchdog also write into a chat as its user.
-MACHINE = re.compile(r'\s*(?:──── From: |You are working inside Orca, a multi-agent IDE|(?:AUTOPILOT|WATCHDOG) \(automatic|'
+MACHINE = re.compile(r'\s*(?:' + re.escape(orca.SENDER) + r'|──── From: |You are working inside Orca, a multi-agent IDE|(?:AUTOPILOT|WATCHDOG) \(automatic|'
                      r'<(?:task-notification|system-reminder|command-|local-command-)|'
                      r'This session is being continued from|\[Request interrupted)')
 
@@ -32,7 +33,7 @@ def _inbox():
     os.makedirs(os.path.dirname(path()), mode=0o700, exist_ok=True)
     with open(path() + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = {'chats': {}, 'unread': [], **atomic.read_json(path())}
+        state = {'chats': None, 'unread': [], **atomic.read_json(path())}
         yield state
         atomic.write_json(path(), state)
 
@@ -64,10 +65,11 @@ def _digest(text):
 
 def unseen(said, before):
     """The messages after the ones already read. Orca gives no message ids and returns a sliding window, so the end of
-    the old list is lined up with the start of the new one."""
+    the old list is lined up with the start of the new one. After a rewind only the start of both is the same."""
     now = [_digest(text) for text in said]
-    known = next(n for n in range(min(len(now), len(before)), -1, -1) if before[len(before) - n:] == now[:n])
-    return said[known:]
+    slid = next(n for n in range(min(len(now), len(before)), -1, -1) if before[len(before) - n:] == now[:n])
+    same = len(list(itertools.takewhile(lambda pair: pair[0] == pair[1], zip(before, now))))
+    return said[max(slid, same):]
 
 
 def _items_by_workspace():
@@ -89,11 +91,13 @@ def _about(rows, title):
 
 
 def refresh():
-    """Read every changed chat in an item's workspace and queue what the owner said and what the agent answered."""
+    """Read every changed chat in an item's workspace and queue what the owner said and what the agent answered.
+    The very first refresh of a home only learns what was said before. Returns the chats that Orca could not read."""
+    failed = []
     agents = [a for a in orca.workspace_agents() if a.get('orcaSessionId') and a.get('hostId', 'local') == 'local']
     items = _items_by_workspace()
     with _inbox() as inbox:
-        chats = inbox['chats']
+        learn, chats = inbox['chats'] is None, inbox['chats'] or {}
         for agent in agents:
             key, where = agent['orcaSessionId'], (agent.get('worktreeId') or '').split('::', 1)[-1]
             old = chats.get(key, {})
@@ -102,18 +106,21 @@ def refresh():
             try:
                 chat = orca.read_agent(key)
             except orca.OrcaError:
+                failed.append(key)
                 continue  # the stamp stays old, so the next refresh reads this chat again
             said = owner_messages(chat['entries'])
-            new = unseen(said, old.get('said', []))
+            new = [] if learn else unseen(said, old.get('said', []))
             open_turn = bool(new or old.get('open_turn'))
-            working = (chat.get('state') or agent.get('state')) == 'working'
+            working = (chat.get('state') or agent.get('state')) in ('working', 'waiting')  # waiting: for a permission
             if new or (open_turn and not working):
                 inbox['unread'].append({'about': _about(items[where], agent.get('title')), 'workspace': where, 'chat': key,
                                         'owner': new, 'answer': None if working else answer(chat['entries'])})
             chats[key] = {'stamp': [agent.get('updatedAt'), agent.get('state')], 'said': [_digest(t) for t in said],
                           'open_turn': open_turn and working}
         oldest = time.time() * 1000 - FORGET_AFTER_MS
-        inbox['chats'] = {k: c for k, c in chats.items() if (c['stamp'][0] or 0) > oldest}
+        listed = {agent['orcaSessionId'] for agent in agents}
+        inbox['chats'] = {k: c for k, c in chats.items() if k in listed or (c['stamp'][0] or 0) > oldest}
+    return failed
 
 
 def unread():

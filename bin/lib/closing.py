@@ -2,10 +2,11 @@
 machine.safe_verdict answers the third: would any work be lost?"""
 import time
 
-from lib import machine, orca
+from lib import machine, orca, phases
 
 AGENT_QUIET_S = 5 * 60
 SHELL_QUIET_S = 30 * 60
+COMMAND = 'a command may still run in a terminal'
 
 
 def finished(item, prs, branch):
@@ -17,8 +18,13 @@ def finished(item, prs, branch):
         return None, None
     if None in prs:
         return 'wait', 'GitHub read failed'
+    review = str(item.get('Item')).startswith('review-')
+    if not done and not review and item['_phase'].get('side') in phases.OWNER_SIDES:
+        return 'wait', 'the item still waits for the owner'
     if any(pr['state'] == 'OPEN' for pr in prs):
         return ('wait', 'the item is DONE but its PR is open') if done else (None, None)
+    if not done and not review and any(pr['state'] == 'CLOSED' for pr in prs):
+        return 'wait', 'a PR was closed without a merge: open a new one, or set the row DONE'
     own = [pr for pr in prs if (pr['headRefName'] == branch if branch else item.get('Item') == f"review-{pr['number']}")]
     if own:
         return 'close', own[-1]
@@ -50,6 +56,9 @@ def agent_at_work(path):
 def command_running(path):
     """Why a plain terminal holds the workspace open, or None. Stop the dev servers first: they run in terminals."""
     shells = [t for t in orca.terminals(path) if not t.get('agentIdentity')]
-    if not all(quiet(t.get('lastOutputAt'), SHELL_QUIET_S) for t in shells) and machine.idle_shells(path) != len(shells):
-        return 'a command may still run in a terminal'
+    if shells and all(quiet(t.get('lastOutputAt'), SHELL_QUIET_S) for t in shells):
+        return None
+    idle = machine.idle_shells(path)  # also sees a terminal outside Orca
+    if idle is None or (shells and idle != len(shells)):
+        return COMMAND
     return None

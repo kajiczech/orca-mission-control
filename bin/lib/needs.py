@@ -4,7 +4,7 @@ Every entry has a stable id. An independent decision stays separate from the ite
 import hashlib
 import time
 
-from lib import phases
+from lib import phases, projects
 
 GATE_OF = {'SIGNOFF_OWNER': 'SIGNOFF'}  # a side state whose question a gate line answers
 ASK_BEFORE_ROW_S = 10 * 60
@@ -22,16 +22,19 @@ def entry(kind, entry_id, text, project=None, item=None, **extra):
 
 def phase_entry(project_id, item, since=None):
     """An entry when the item's phase needs the owner. since: when the item entered the phase ('YYYY-MM-DD HH:MM').
-    It is part of the id, so an answered request returns only when the item comes back to the phase."""
+    The id holds the step, since and the question, so an answered request returns only with a new one."""
     parsed = item['_phase']
     if not phases.needs_owner(parsed):
         return None
     state = parsed['side'] or parsed['phase']
     gate = (item.get('_gates') or {}).get(GATE_OF.get(state, state)) or {}
-    if since and gate.get('last') == 'PASS' and (gate.get('time') or '') >= since:
+    asked = max(since or '', projects.stamp(item.get('Last event')))
+    if since and gate.get('last') == 'PASS' and projects.stamp(gate.get('time')) >= asked:
         return None  # the owner passed it; the row is behind
-    entry_id = f"phase:{project_id}:{item.get('Item')}:{state}:{since or 0}"
-    return entry('phase', entry_id, item.get('Waiting for') or state.replace('_', ' ').lower(),
+    question = item.get('Waiting for') or ''
+    step = '/'.join(filter(None, (parsed['phase'], parsed['side'])))
+    entry_id = f"phase:{project_id}:{item.get('Item')}:{step}:{since or 0}:{short_hash(question)}"
+    return entry('phase', entry_id, question or state.replace('_', ' ').lower(),
                  project_id, item.get('Item'), phase=state, test=state in ('OWNER_TRY', 'READY'))
 
 

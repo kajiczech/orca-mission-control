@@ -167,19 +167,28 @@ def pr_numbers(item):
     return sorted({int(n) for n in re.findall(r'#(\d+)\b', item.get('PR', ''))})
 
 
-def read_lines(path):
-    """(the JSON objects of the file, the number of lines that are none)."""
-    rows, bad = [], 0
+def stamp(text):
+    """The time that a line or cell starts with, as 'YYYY-MM-DD HH:MM' so that it sorts, or ''."""
+    found = re.match(r'(?:- )?(\d{4}-\d\d-\d\d) (\d{1,2}):(\d\d)', str(text or ''))
+    return f'{found[1]} {int(found[2]):02}:{found[3]}' if found else ''
+
+
+def parsed_lines(path):
+    """The JSON object of each line, None for a line that holds none."""
+    rows = []
     for line in filter(str.strip, _read(path).splitlines()):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
             row = None
-        if isinstance(row, dict):
-            rows.append(row)
-        else:
-            bad += 1
-    return rows, bad
+        rows.append(row if isinstance(row, dict) else None)
+    return rows
+
+
+def read_lines(path):
+    """(the JSON objects of the file, the number of lines that are none)."""
+    rows = parsed_lines(path)
+    return [row for row in rows if row is not None], rows.count(None)
 
 
 def read_jsonl(path):

@@ -10,7 +10,7 @@ Every 3 minutes:
     3. stalled item: an item in a working phase with no running worker and no live item agent in its workspace
     4. idle dispatcher: dispatcher at its prompt, no bin/wait-event running
 A problem that lasts past its grace time is sent to the dispatcher terminal as one WATCHDOG message.
-The same problem is sent again every 15 minutes. After 3 deliveries it goes to watchdog.json, which the
+The same problem is sent again every 15 minutes, and every 4 hours after 3 deliveries. Then it also goes to watchdog.json, which the
 dashboard shows under "Needs you", and to a macOS notification. A source Orca cannot read is skipped, never
 read as "nothing there". Restarts itself in place when its code (this file, bin/autopilot, bin/lib) changes,
 and continues with the new runtime after a plugin update (the home's bin link).
@@ -30,6 +30,7 @@ from lib import atomic, autopilot, build, chats, config, machine, orca, phases, 
 POLL_S = 180
 RESEND_S = 15 * 60
 ESCALATE_AFTER = 3
+RESEND_ESCALATED_S = 4 * 3600  # the owner sees it by then
 GRACE_S = {'finished': 2 * 60, 'attention': 10 * 60, 'stalled': 15 * 60, 'idle': 6 * 60, 'drift': 15 * 60}
 # 'failure' only marks a failed dispatch; the 'finished' rule already sends that to the dispatcher, once.
 ATTENTION = {'question', 'escalation', 'blocked'}
@@ -169,18 +170,28 @@ def problems():
     return found, handle
 
 
+DRIFT_KEEP_S = 15 * 60
+_last_drift = {'at': 0.0, 'found': {}}
+
+
 def drift():
-    if "--panel" in sys.argv:
-        data = panel.recent()
-        return drift_findings(data) if data else {}
+    """The findings of the self-check. One failed read must not restart their grace time: the last ones count for a while."""
+    data = drift_data()
+    if data:
+        _last_drift.update(at=time.time(), found=drift_findings(data))
+    return dict(_last_drift['found']) if time.time() - _last_drift['at'] < DRIFT_KEEP_S else {}
+
+
+def drift_data():
+    if '--panel' in sys.argv:
+        return panel.recent()
     try:
         with urllib.request.urlopen(f'http://127.0.0.1:{config.load().dashboard_port}/api', timeout=60) as response:
             if response.headers.get('X-Mission-Control-Home') != config.dashboard_id():
-                return {}
-            data = json.load(response)
+                return None
+            return json.load(response)
     except (OSError, ValueError):
-        return {}
-    return drift_findings(data)
+        return None
 
 
 def drift_findings(data):
@@ -227,7 +238,8 @@ def track(seen, found, now):
             entry.update(text=text, sent=0, last_sent=0, pending=False)
         if entry.get('pending') and receipt.get(key) == entry['queued_at']:
             delivered(entry, now)
-        if now - entry['first'] < GRACE_S[kind] or now - entry['last_sent'] < RESEND_S:
+        resend = RESEND_ESCALATED_S if entry['sent'] >= ESCALATE_AFTER else RESEND_S
+        if now - entry['first'] < GRACE_S[kind] or now - entry['last_sent'] < resend:
             continue
         if key.startswith('dispatcher:'):
             # A missing or ambiguous dispatcher cannot acknowledge its own outage.
@@ -285,7 +297,8 @@ def keep_playbook():
 def read_owner_chats():
     """The waiter reads them too, but it stops while the dispatcher works."""
     try:
-        chats.refresh()
+        if failed := chats.refresh():
+            print(time.strftime('%H:%M'), 'owner chats that Orca could not read:', ', '.join(failed), flush=True)
     except orca.OrcaError as error:
         print(time.strftime('%H:%M'), 'owner chats not read:', error, flush=True)
 
@@ -321,10 +334,11 @@ def main():
     state = atomic.read_json(config.WATCHDOG_STATE)
     started = code_stamp()
     while True:
+        if not dry():
+            read_owner_chats()  # before the autopilot, which can close a chat
         run_autopilot()
         state = tick(state)
         if not dry():
-            read_owner_chats()
             keep_playbook()
             state["panel"] = "--panel" in sys.argv
             if not state["panel"]:

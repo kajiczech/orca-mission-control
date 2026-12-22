@@ -30,7 +30,7 @@ class Duties(unittest.TestCase):
         self.stop = self.use(auto, 'stop_servers', [])
         self.down = self.use(machine, 'compose_down')
         self.rm = self.use(orca, 'worktree_rm')
-        self.branch = self.use(machine, 'delete_branch', SimpleNamespace(returncode=0))
+        self.branch = self.use(machine, 'delete_branch', True)
         self.run = self.use(proc, 'check', '')
 
     def use(self, module, name, result=None):
@@ -103,6 +103,90 @@ class Duties(unittest.TestCase):
         self.assertEqual([item['_path'], other.board.items[0]['_path']], [None, None])
         self.assertTrue(self.safe.call_args.args[3])
 
+    def events(self, project):
+        file = Path(project.path('events.jsonl'))
+        return file.read_text() if file.exists() else ''
+
+    def test_a_normal_item_keeps_its_phase_plans_and_screenshots(self):
+        project, = self.repos('shop')
+        guide = Path(project.path('plans/review-42.md'))
+        guide.parent.mkdir()
+        guide.write_text('plan')
+        auto.close_finished(self.tick)
+        self.rm.assert_called_once()
+        self.assertTrue(guide.exists())
+        self.assertNotIn('DONE', Path(project.path('board.md')).read_text())
+
+    def test_work_that_appears_while_docker_stops_is_kept(self):
+        project, = self.repos('shop')
+        self.stacks.return_value = [dict(name='db', compose=True, folder=project.board.items[0]['_path'])]
+        self.down.side_effect = lambda *_, **__: setattr(self.safe, 'return_value', ('KEEP', 'uncommitted changes'))
+        auto.close_finished(self.tick)
+        self.down.assert_called_once()
+        self.rm.assert_not_called()
+        self.assertIn('db down', self.events(project))
+
+    def test_servers_stop_once_for_a_command_that_stays(self):
+        project, = self.repos('shop')
+        self.servers.return_value = [{'pid': 5, 'ports': ['1'], 'cwd': project.board.items[0]['_path']}]
+        self.stop.return_value = ['pid 5 stopped']
+        self.command.return_value = closing.COMMAND
+        for _ in range(3):
+            auto.close_finished(self.tick)
+        self.stop.assert_called_once()
+        self.assertIn('pid 5 stopped', self.events(project))
+
+    def test_a_failed_removal_or_machine_read_is_told_and_changes_nothing(self):
+        project, = self.repos('shop')
+        self.stacks.side_effect = proc.CommandFailed('docker')
+        auto.close_finished(self.tick)
+        self.assert_kept()
+        self.stacks.side_effect = None
+        self.rm.side_effect = orca.OrcaError('exit 1')
+        auto.close_finished(self.tick)
+        auto.close_finished(self.tick)
+        self.assertEqual(len(self.tick.tells), 1)
+        self.assertIn('could not remove', self.events(project))
+        self.branch.assert_not_called()
+
+    def test_a_kept_branch_is_named_and_a_detached_checkout_has_none(self):
+        project, = self.repos('shop')
+        self.branch.return_value = False
+        auto.close_finished(self.tick)
+        self.assertIn('branch feature kept', self.events(project))
+        self.branch.reset_mock()
+        self.snap.branch.return_value = None
+        project.board.items[0].update(_path='/work/again', _phase={'phase': 'DONE'})
+        auto.close_finished(self.tick)
+        self.branch.assert_not_called()
+
+    def test_a_review_ends_although_its_row_changed_or_its_workspace_is_gone(self):
+        self.repos()
+        project = self.project()
+        board = Path(project.path('board.md'))
+        row = board.read_text()
+        self.rm.side_effect = lambda _: board.write_text(row.replace('slot 1', 'slot 2'))
+        auto.close_finished(self.tick)
+        self.assertIn('DONE', board.read_text())
+        self.assertIn('slot 2', board.read_text())
+        board.write_text(row)
+        project.board.items[0]['_path'] = None
+        auto.close_finished(self.tick)
+        self.assertIn('DONE', board.read_text())
+
+    def test_a_dry_run_says_what_it_would_do_and_tells_nobody(self):
+        self.repos()
+        project = self.project()
+        self.stacks.return_value = [dict(name='db', compose=True, folder=project.board.items[0]['_path'])]
+        self.tick.apply = False
+        auto.close_finished(self.tick)
+        for part in ('PR #42 merged', 'down -v', 'delete plans/review-42.md'):
+            self.assertIn(part, self.tick.lines[-1])
+        self.safe.return_value = ('KEEP', 'uncommitted changes')
+        auto.close_finished(self.tick)
+        self.assertEqual(self.tick.tells, [])
+        self.assert_kept()
+
     def test_dispatcher_hears_once_why_finished_work_stays(self):
         self.repos('shop')
         self.safe.return_value = ('KEEP', 'uncommitted changes')
@@ -128,14 +212,14 @@ class Duties(unittest.TestCase):
         auto.close_finished(self.tick)
         self.down.assert_called_once_with('review3', volumes=True)
         self.rm.assert_called_once_with(str(self.home / 'work/REVIEWS'))
-        self.branch.assert_called_once_with('feature', '/repo')
+        self.branch.assert_called_once_with('feature', '/repo', gh.pr_state.return_value)
         self.assertTrue(sibling.exists())
         self.assertFalse(guide.exists() or shots.exists())
         self.assertIn('DONE', Path(p.path('board.md')).read_text())
 
     def test_orca_failure_leaves_later_items_runnable(self):
         self.repos('one', 'two')
-        self.at_work.side_effect = [orca.OrcaError('unreadable'), None, None]
+        self.at_work.side_effect = [orca.OrcaError('unreadable'), None, None, None]
         auto.close_finished(self.tick)
         self.rm.assert_called_once_with(str(self.home / 'work/two'))
         self.assertIn('unreadable', self.tick.lines[0])
@@ -173,6 +257,21 @@ class Duties(unittest.TestCase):
         auto.label_and_queue(self.tick)
         self.assertEqual(len(self.state.done), 4)
         self.assertIn('--add-label', self.run.call_args.args[0])
+
+    def test_dispatcher_hears_once_that_a_pinned_step_must_run_again(self):
+        project, = self.repos('shop')
+        self.use(gh, 'pr_state', {'state': 'OPEN', 'number': 42})
+        held = dict(action=None, facts=facts(), label='ok', label_blockers=[], queue_blockers=[])
+        status = self.use(shipping, 'ship_status', {**held, 'pins': ['AUDIT must run on opus']})
+        auto.label_and_queue(self.tick)
+        auto.label_and_queue(self.tick)
+        self.assertEqual(len(self.tick.tells), 1)
+        self.assertIn('AUDIT must run on opus', self.tick.tells[0])
+        status.return_value = {**held, 'pins': []}
+        auto.label_and_queue(self.tick)
+        status.return_value = {**held, 'pins': ['AUDIT must run on opus']}
+        auto.label_and_queue(self.tick)
+        self.assertEqual(len(self.tick.tells), 2)
 
     def test_without_a_merge_queue_the_merge_names_its_method(self):
         self.repos('one')

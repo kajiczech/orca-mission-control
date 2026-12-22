@@ -1,10 +1,11 @@
 """Checks the dashboard's own /api data against itself and the tracker, so drift reaches the dispatcher before the owner sees it.
 
-Each rule returns {key: text}. The watchdog sends a finding that lasts past its grace time to the dispatcher."""
+Each rule returns {key: text}. The watchdog sends a finding that lasts past its grace time to the dispatcher. A new text
+counts as a new finding, so no text holds an age or another number that changes by itself."""
 import re
 import time
 
-from lib import phases
+from lib import phases, projects
 
 
 ENDED = {'DONE', 'CANCELED'}
@@ -29,7 +30,6 @@ def issue_keys(item, pattern=DEFAULT_KEY):
 
 
 INTAKE_STALE_H = 2
-STAMP = re.compile(r'(?:- )?(\d{4}-\d\d-\d\d \d{1,2}:\d\d)')
 
 
 def age_h(stamp, now):
@@ -43,13 +43,15 @@ def findings(data, now=None):
     waiting = {(n['project'], n['item']): n for n in needs if n.get('item') and n['kind'] == 'phase'}
     # A failed Orca read shows no agent and no workspace. It must not read as "gone".
     orca_read = not any(key.startswith(('workers:', 'tasks:', 'worktrees', 'terminals')) for key in data.get('errors') or {})
+    in_use = {item['_path'] for project in data.get('projects', []) for item in project['items']
+              if item.get('_path') and not finished(project, item)}
     for project in data.get('projects', []):
         out.update(intake_findings(project, now) if project['id'] == 'REVIEWS' else project_findings(project))
         for item in project['items']:
             found = {**phase_findings(project, item), **tracker_findings(project, item), **log_findings(item),
                      **need_findings(waiting.get((project['id'], item.get('Item'))))}
             if orca_read:
-                found.update(workspace_findings(project, item, (project['id'], item.get('Item')) in waiting))
+                found.update(workspace_findings(project, item, (project['id'], item.get('Item')) in waiting, in_use))
             out.update({f"{rule}:{project['id']}:{item.get('Item')}": text for rule, text in found.items()})
     for check in data.get('doctor') or []:
         out[f"doctor:{check['name']}"] = f"{check['message']}; fix: {check['fix']}"
@@ -61,13 +63,24 @@ def is_done(item):
     return phases.parse(item.get('Phase'))['phase'] == 'DONE'
 
 
+def pull_requests(project, item):
+    numbers = projects.pr_numbers({'PR': item.get('PR') or ''})
+    return [pr for pr in project.get('prs') or [] if pr.get('number') in numbers] if numbers else []
+
+
+def finished(project, item):
+    """Nothing is left to build: the row is DONE, or every PR is merged and the row says so."""
+    prs = pull_requests(project, item)
+    merged = bool(prs) and all(pr.get('state') == 'MERGED' for pr in prs)
+    return is_done(item) or (merged and phases.parse(item.get('Phase'))['phase'] == 'SHIP_CHECK')
+
+
 def intake_findings(project, now):
     """A missed teammate review request goes unseen, so the intake must log every tick."""
-    stamps = [m.group(1) for line in project.get('log') or [] if (m := STAMP.match(line))]
-    age = age_h(max(stamps), now) if stamps else float('inf')
-    if age <= INTAKE_STALE_H:
+    last = max(map(projects.stamp, project.get('log') or []), default='')
+    if last and age_h(last, now) <= INTAKE_STALE_H:
         return {}
-    last = f'last logged {int(age)} h ago' if stamps else 'never logged'
+    last = f'last logged at {last}' if last else 'never logged'
     return {'reviews-intake:REVIEWS': f"REVIEWS intake {last}: read the reviewers' DMs and GitHub review requests now "
                                       '(reference/reviews.md), log one line per tick'}
 
@@ -80,6 +93,11 @@ def project_findings(project):
         out[f'bad-lines:{pid}:{name}:{count}'] = (
             f'{count} line(s) of {pid}/{name} have no known shape, so the dashboard and autopilot ignore them. Write such lines '
             'only with bin/mc-update; add a correct line for a result that still matters')
+    live = [str(item.get('Item')) for item in project['items'] if not is_done(item) and (prs := pull_requests(project, item))
+            and all((pr.get('release') or {}).get('state') == 'released' for pr in prs)]
+    if live:
+        out[f'released:{pid}'] = (f"released, but not DONE on the board of {pid}: {', '.join(live)}. Do the ship check of each one, "
+                                  'record its SHIP_CHECK gate and set it DONE; ask the owner only when a check fails')
     if project.get('issues') is None or not all(map(is_done, project['items'])):
         return out
     unended = [i for i in project['issues'] if i['state'] not in ENDED]
@@ -119,8 +137,8 @@ def tracker_findings(project, item):
 def log_findings(item):
     """The panel, the watchdog and a new dispatcher read the row. `_latest` is the newest log line or row event.
     After the merge the panel reads the release, not the row."""
-    latest, row = item.get('_latest') or {}, STAMP.match(str(item.get('Last event') or ''))
-    if phases.parse(item.get('Phase'))['phase'] in ('SHIP_CHECK', 'DONE') or not latest or (row and row.group(1) >= latest['at']):
+    latest, row = item.get('_latest') or {}, projects.stamp(item.get('Last event'))
+    if phases.parse(item.get('Phase'))['phase'] in ('SHIP_CHECK', 'DONE') or not latest or row >= projects.stamp(latest['at']):
         return {}
     return {'row-behind-log': f"the log knows more than the row of {item.get('Item')}: {latest['at']} \"{latest['text'][:120]}\". "
                               'Bring Phase, Waiting for and Last event in line with it, in one bin/mc-update call'}
@@ -134,19 +152,18 @@ def need_findings(need):
                           "with your recommendation in its 'Waiting for' cell"}
 
 
-def workspace_findings(project, item, waits_for_owner):
-    """An open item has an agent the owner can talk to, its row names that agent, and a DONE item has no workspace."""
+def workspace_findings(project, item, waits_for_owner, in_use):
+    """An open item has an agent the owner can talk to, its row names that agent, and a finished item has no workspace."""
     name, where, parsed = item.get('Item'), item.get('_path'), phases.parse(item.get('Phase'))
-    if parsed['phase'] == 'DONE':
-        shared = any(other.get('_path') == where and not is_done(other) for other in project['items'])
-        return {} if not where or shared else {
-            'workspace-left': f"{name} is DONE but its workspace {where} is open. The newest line about it in events.jsonl says "
+    if finished(project, item):
+        return {} if not where or where in in_use else {
+            'workspace-left': f"{name} is finished but its workspace {where} is open. The newest line about it in events.jsonl says "
                               'what holds it: resolve that, and it closes on the next tick'}
     if parsed['phase'] == 'SHIP_CHECK' or item.get('Phase') == 'APPROVED':
         return {}  # merged or reviewed: the workspace closes without an agent
     agents = item_agents(project, item)
     # The watchdog's own "stalled" rule covers a worker step.
-    if not agents and (waits_for_owner or (where and parsed['phase'] not in phases.WORKER_PHASES)):
+    if not agents and not item.get('_open_chat') and (waits_for_owner or (where and parsed['phase'] not in phases.WORKER_PHASES)):
         return {'no-agent': f'{name} is open but has no agent the owner can talk to: start its item agent in its workspace '
                             'with the plan loaded, and keep it open'}
     named = re.findall(r'\bctx_\w+', next((v for k, v in item.items() if k.startswith('Workers')), ''))
@@ -162,10 +179,10 @@ def old_asks(needs, now):
         if need['kind'] != 'ask' or not need.get('since'):
             continue
         try:
-            age = age_h(need['since'], now)
+            old = age_h(need['since'], now) > STALE_ASK_H
         except ValueError:
             continue
-        if age > STALE_ASK_H:
-            out[f"old-ask:{need['id']}"] = (f"ask '{need['text'][:60]}' ({need.get('item') or 'no item'}) is open for {int(age)} h: "
+        if old:
+            out[f"old-ask:{need['id']}"] = (f"ask '{need['text'][:60]}' ({need.get('item') or 'no item'}) is open since {need['since']}: "
                                             'check it is still needed, else append its resolve line')
     return out

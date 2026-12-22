@@ -136,6 +136,8 @@ def match_dashboard_agents(projects, sessions):
         if session.get('hostId', 'local') != 'local':
             continue
         path = (session.get('worktreeId') or '').split('::', 1)[-1]
+        for _, item in owners.get(path, []):
+            item['_open_chat'] = True  # whoever started it, the owner can talk to it
         _, item = owner(path, session.get('title'))
         at = session.get('updatedAt')
         if item and isinstance(at, (int, float)) and item.get('_session', {}).get('at', 0) < at <= time.time() * 1000:

@@ -1,4 +1,5 @@
 """An open item keeps its latest agent. Only a newer kept agent, or the end of the workspace, closes one."""
+import time
 import unittest
 from unittest import mock
 
@@ -62,8 +63,9 @@ class ItemAgent(unittest.TestCase):
         self.assertEqual(self.run_duty(new, worker('old', owner='user_owned')), ([], []))
         self.assertEqual(self.run_duty(new, worker('old', run='another')), ([], []))
         self.assertEqual(self.run_duty(worker('old-2'), new, worker('old-1')), ([], ['new']))
-        self.sessions.return_value = [chat('new'), chat('old', 'working')]
-        self.assertEqual(self.run_duty(new, worker('old')), ([], []))
+        for busy in (chat('old', 'working'), {**chat('old'), 'updatedAt': time.time() * 1000}):  # the owner may talk to it
+            self.sessions.return_value = [chat('new'), busy]
+            self.assertEqual(self.run_duty(new, worker('old')), ([], []))
 
     def test_a_closed_newer_agent_does_not_replace_the_open_one(self):
         self.sessions.return_value = [chat('old')]

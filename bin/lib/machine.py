@@ -17,8 +17,8 @@ def git(*args, cwd, timeout=60):
 
 # --- worktrees -------------------------------------------------------------------------------------------------
 
-def git_worktrees(checkout):
-    """Every worktree of a repo's main checkout except the checkout itself: {path, branch}."""
+def git_worktrees(checkout, others_only=True):
+    """Every worktree of a repo except the given checkout: {path, branch, locked}."""
     rows, row = [], {}
     for line in proc.check(['git', 'worktree', 'list', '--porcelain'], cwd=checkout).splitlines() + ['']:
         if not line:
@@ -31,23 +31,25 @@ def git_worktrees(checkout):
             row['branch'] = line[7:].removeprefix('refs/heads/')
         elif line == 'detached':
             row['branch'] = None
-    return [r for r in rows if os.path.realpath(r['path']) != os.path.realpath(checkout)]
+        elif line.split()[0] == 'locked':
+            row['locked'] = True
+    return [r for r in rows if not others_only or os.path.realpath(r['path']) != os.path.realpath(checkout)]
 
 
 def safe_verdict(path, pr, base='main', done=False):
-    """('SAFE' | 'KEEP', why). SAFE: removing the worktree loses no work.
+    """('SAFE' | 'KEEP', why). SAFE: removing the worktree loses no work. Ignored files do not count as work.
 
     pr: {'state', 'number', 'headRefOid'} of the worktree's PR, or None. done: the item ended, a PR is not required."""
     if not os.path.isdir(path):
         return 'SAFE', 'folder already gone (prune)'
     if not os.path.isfile(os.path.join(path, '.git')):
         return 'KEEP', 'not a linked worktree'
-    status = git('status', '--porcelain', '--ignore-submodules=none', cwd=path)
+    status = git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none', cwd=path)
     if status.returncode != 0:
         return 'KEEP', 'git status failed'
     if status.stdout.strip():
         return 'KEEP', 'uncommitted changes'
-    if why := _submodule_work(path):
+    if why := _worktree_hold(path) or _submodule_work(path):
         return 'KEEP', why
     ended = pr and pr['state'] in ('MERGED', 'CLOSED')
     if ended and _inside_pr(path, pr):
@@ -69,12 +71,28 @@ def safe_verdict(path, pr, base='main', done=False):
     return ('SAFE', 'every commit is pushed') if done else ('KEEP', 'no PR found')
 
 
+def _worktree_hold(path):
+    """Why git itself holds the folder: somebody locked it, or another worktree lives inside it (often in an ignored folder)."""
+    here = os.path.realpath(path)
+    try:
+        every = git_worktrees(path, others_only=False)
+    except proc.CommandFailed:
+        return 'cannot list the worktrees'
+    for row in every:
+        other = os.path.realpath(row['path'])
+        if other == here and row.get('locked'):
+            return 'the worktree is locked'
+        if other != here and workspaces.inside(other, here) and os.path.isdir(other):
+            return f'another worktree is inside it: {os.path.relpath(other, here)}'
+    return None
+
+
 def _submodule_work(path):
     """Why a submodule holds the worktree, or None. Each worktree has its own copy, with its branches and stashes."""
-    listed = git('ls-files', '--stage', cwd=path)
+    listed = git('ls-files', '--stage', '-z', cwd=path)
     if listed.returncode != 0:
         return 'cannot list the submodules'
-    for line in listed.stdout.splitlines():
+    for line in listed.stdout.split('\0'):
         folder = os.path.join(path, line.partition('\t')[2])
         if not line.startswith('160000 ') or not os.path.exists(os.path.join(folder, '.git')):
             continue
@@ -87,18 +105,25 @@ def _submodule_work(path):
     return None
 
 
-def _inside_pr(path, pr):
+def _inside_pr(path, pr, commit='HEAD'):
     """GitHub keeps a PR's head commit after its branch is deleted, so it proves that the work was pushed."""
     def check():
-        return git('merge-base', '--is-ancestor', 'HEAD', pr['headRefOid'], cwd=path).returncode
+        return git('merge-base', '--is-ancestor', commit, pr['headRefOid'], cwd=path).returncode
     code = check()
     if code not in (0, 1) and git('fetch', '--quiet', 'origin', f"pull/{pr['number']}/head", cwd=path).returncode == 0:
         code = check()
     return code == 0
 
 
-def delete_branch(branch, checkout):
-    return git('branch', '-D', branch, cwd=checkout)
+def delete_branch(branch, checkout, pr=None):
+    """True when the branch is gone. It stays when it has a commit that is neither on a remote nor in its ended PR: the
+    folder can be missing, or have moved to another branch, so safe_verdict did not see this commit."""
+    ref = f'refs/heads/{branch}'
+    local = git('log', '--oneline', ref, '--not', '--remotes', cwd=checkout)
+    pushed = local.returncode == 0 and not local.stdout.strip()
+    if not pushed and not (pr and _inside_pr(checkout, pr, ref)):
+        return False
+    return git('branch', '-D', branch, cwd=checkout).returncode == 0
 
 
 # --- dev servers -----------------------------------------------------------------------------------------------
