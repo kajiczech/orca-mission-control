@@ -8,7 +8,7 @@ This protocol follows the OpenAI Symphony specification (https://github.com/open
 
 - Portfolio: `projects/index.md` lists the projects and the global capacity. Look after ALL ACTIVE projects on every tick. An argument (a project id) only means "look at this one first".
 - Workflow file per project: `projects/<P>/WORKFLOW.md` (core, Projects). The body holds the project rules and goes into every worker brief. Read it again on each tick. A missing or broken front matter: dispatch nothing for that project and tell the owner; keep reconciling.
-- The tracker is the source of truth for WHAT is active. Read it only through the tracker handler (reference/areas.md). States: `TODO` = queued; `IN_PROGRESS` = a workspace and an agent exist; `IN_REVIEW` = PR open, queued or deploying; `DONE` and `CANCELED` = ended. The owner steers in the tracker: queue an issue to start it, move it back to pause it (agent stops, workspace kept), cancel it to drop it (agent stops, workspace removed).
+- The tracker is the source of truth for WHAT is active. Read it only through the tracker handler (reference/areas.md). States: `BACKLOG` = known, not to be started; `TODO` = queued, start it; `IN_PROGRESS` = a workspace and an agent exist; `IN_REVIEW` = PR open, queued or deploying; `DONE` and `CANCELED` = ended. The owner steers in the tracker: move an issue to `TODO` to start it, move it back to pause it (agent stops, workspace kept), cancel it to drop it (agent stops, workspace removed).
 - New project: when the owner asks for one, add a row to `index.md`, create `WORKFLOW.md` (copy the closest one; ask the owner only what differs) and an empty `board.md`.
 - Boards: commit them after each change: `git -C <home>/projects add -A && git -C <home>/projects commit -m "<item>: <step>"`. `<home>/projects` is its own local git repo: boards, plans and logs are personal data.
 - Never read or print a key.
@@ -28,7 +28,7 @@ This protocol follows the OpenAI Symphony specification (https://github.com/open
 
 ## Intake and dispatch
 
-- Candidates: issues of ACTIVE projects in `TODO` (and `IN_PROGRESS` without a live agent). If a project has fewer than `max_active_items` active items and `pull_from_backlog` is true, queue the next backlog issues in the tracker's order.
+- Candidates: issues of ACTIVE projects in `TODO` (and `IN_PROGRESS` without a live agent). Never start a `BACKLOG` issue, except when the project sets `pull_from_backlog: true`: when no `TODO` issue is left and there is room (`max_active_items`, capacity), take the next `BACKLOG` issue in the tracker's order.
 - Skip an issue that is blocked by another open issue, or one that a running item already covers.
 - Order: project priority, then tracker priority, then oldest created, then key.
 - Capacity is global: at most the `index.md` number of writing workers across all projects. Check the usage cap before each new worker (usage-and-cleanup.md).

@@ -45,8 +45,12 @@ class Files(unittest.TestCase):
     def test_project_filter(self):
         issue_file(self.home, 'SHOP-1', key='SHOP-1', title='a', status='TODO', repo='shop', project='cart')
         issue_file(self.home, 'SHOP-2', key='SHOP-2', title='b', status='TODO', repo='shop', project='search')
+        issue_file(self.home, 'SHOP-3', key='SHOP-3', title='c', status='BACKLOG', repo='shop')
         rows, _ = files_lib.issues('cart', SHOP, self.home)
         self.assertEqual([r['key'] for r in rows], ['SHOP-1'])
+        rows, errors = files_lib.issues('*', SHOP, self.home)
+        self.assertEqual([r['state'] for r in rows], ['TODO', 'TODO', 'BACKLOG'])
+        self.assertEqual(errors, [])
 
     def test_set_status_rewrites_one_line(self):
         issue_file(self.home, 'SHOP-4', key='SHOP-4', title='status: in the title', status='TODO', repo='shop')

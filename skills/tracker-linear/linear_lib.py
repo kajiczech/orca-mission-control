@@ -8,8 +8,8 @@ PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file
 sys.path.insert(0, os.path.join(PLUGIN, 'bin'))
 from lib import proc  # noqa: E402
 
-BY_TYPE = {'backlog': 'TODO', 'unstarted': 'TODO', 'triage': 'TODO', 'started': 'IN_PROGRESS',
-           'completed': 'DONE', 'canceled': 'CANCELED'}
+BY_TYPE = {'backlog': 'BACKLOG', 'triage': 'BACKLOG', 'unstarted': 'TODO', 'started': 'IN_PROGRESS',
+           'completed': 'DONE', 'canceled': 'CANCELED', 'duplicate': 'CANCELED'}
 
 
 def state_of(state, settings):
@@ -19,7 +19,7 @@ def state_of(state, settings):
         return mapped
     if state['type'] == 'started' and re.search(r'review', state['name'], re.I):
         return 'IN_REVIEW'
-    return BY_TYPE.get(state['type'], 'TODO')
+    return BY_TYPE.get(state['type'], 'BACKLOG')  # an unknown type must never start work
 
 
 def project_filter(ref):
@@ -69,8 +69,9 @@ def target_state(states, wanted, settings):
     for state in states:
         if (settings.get('states') or {}).get(state['name']) == wanted:
             return state
-    candidates = [s for s in states if state_of(s, {}) == wanted]
-    return candidates[0] if candidates else None
+    matching = [s for s in states if state_of(s, settings) == wanted]
+    matching.sort(key=lambda s: s['type'] == 'triage')  # triage is an inbox: use it only when there is no backlog
+    return matching[0] if matching else None
 
 
 def set_status(key, wanted, settings, read=gql):

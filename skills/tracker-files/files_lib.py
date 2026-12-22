@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), 'bin'))
 from lib import atomic  # noqa: E402
 
-STATES = ('TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELED')
+STATES = ('BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELED')
 FIELD = re.compile(r'^(key|title|status|repo|project):\s*(.*?)\s*$', re.M)
 
 
@@ -39,7 +39,7 @@ def issues(ref, repo, home):
         if fields.get('repo') and fields['repo'] != repo['id']:
             errors.append(f'{name}: repo: {fields["repo"]} does not match the file name')
             continue
-        if ref not in ('*', '') and fields.get('project') and fields['project'] != ref:
+        if ref not in ('*', '') and fields.get('project') != ref:
             continue
         rows.append({'key': fields.get('key') or name, 'title': fields.get('title', ''),
                      'state': fields['status'].upper(), 'url': 'file://' + path})
