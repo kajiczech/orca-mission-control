@@ -25,13 +25,22 @@ The approval handler decides who approves (reference/areas.md):
 - `BOT`: the review bot's verdict counts. The `verdict` command reads it.
 - `BOT_THEN_LABEL`: the bot first; with no verdict, the handler's fallback, then the self-approve label.
 
-Autopilot adds the self-approve label and queues when ALL hold: the mode is `BOT_THEN_LABEL` with a label, `[writes] label` (and `merge` to queue) is on, CI is green, the item's REVIEW gate line is PASS with `head` equal to the PR head sha, no unresolved review threads, the bot gave no CHANGES verdict, and no changed file is under a protected path or in the gate files. You only read its events and handle what it reports.
+Autopilot adds the self-approve label when ALL hold:
+- the mode is `BOT_THEN_LABEL` with a label, and `[writes] label` is on;
+- the project allows it: `allow.self_approve_label: true` in WORKFLOW.md, or a `## Decisions` line that names the PR and the label;
+- CI is green, the PR is not a draft, and no review thread is open;
+- the item's last REVIEW gate line for the PR head sha is PASS;
+- the bot is not reviewing and gave no CHANGES verdict;
+- no changed file is under a protected path, is a gate file, or has `payment`, `subscription` or `billing` in a folder or file name.
+
+You only read its events and handle what it reports.
 
 A PR with a protected or gate file never takes the label: it waits for the approval the handler names, and it goes to the owner as a decision.
 
 ## QUEUE
 
-- Autopilot queues an allowed PR when it is merge-ready and approved. The hard limits apply.
+- Autopilot merges a PR, approved by a person, the bot or the label, when ALL hold: `[writes] merge` is on, WORKFLOW.md has `allow.merge_queue: true`, CI is green, no review thread is open, and GitHub calls the PR mergeable. The hard limits apply.
+- With a merge queue on the base branch, the PR goes into the queue. Without one, autopilot merges it with a merge method the repo allows.
 - OWNER_TRY gates the queue: never queue an item the owner must try (WORKFLOW `human_test_default: always`, or the item's Handling says OWNER_TRY) until gates.jsonl has its OWNER_TRY PASS, or a SKIP the owner gave. Autopilot enforces this.
 - A queued PR is OPEN, not waiting: read the queue state (`isInMergeQueue`, `mergeQueueEntry`, `autoMergeRequest`) before you report it. Say "in the merge queue, position N", "auto-merge armed", "merged", or "not queued" with the reason.
 - If the queue drops the PR, it is OPEN again: back to SHEPHERD.

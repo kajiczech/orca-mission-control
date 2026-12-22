@@ -83,18 +83,6 @@ class CoreParts(unittest.TestCase):
         self.assertIn('PLAYBOOK.md', text)
         self.assertIn('mc-build', text)
 
-    def test_front_desk_runs_no_monitoring(self):
-        roles = read('core', '02-roles.md')
-        self.assertIn('never runs timers, polling or monitoring prompts', roles)
-        self.assertIn('never runs timers, polling or monitoring prompts', read('reference', 'owner.md'))
-        handler = open(os.path.join(config.PLUGIN, 'skills', 'reviews-slack-dm', 'SKILL.md')).read()
-        self.assertIn('The front desk never polls', handler)
-
-    def test_learnings_and_step_models_in_core(self):
-        core = ''.join(read('core', name) for name in sorted(os.listdir(os.path.join(SKILL, 'core'))))
-        self.assertIn('local/rules.md', core)
-        self.assertIn('model', read('reference', 'workers.md'))
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bugs-sentry adapter (reference/areas.md), read only.
 
-  adapter rank [--top N]    READ: JSON list of the top N (default 10) unresolved issues the brain has not handled
+  adapter rank [--top N]    READ: JSON list of the top N (default 10) unresolved issues that are not handled yet
 
 Settings (MC_SETTINGS): org, projects (Sentry project slugs), environment (default production), weights,
 infra_pattern, state_file (relative to the home; "filed" and "ignored" maps of short ids, written by the agents),

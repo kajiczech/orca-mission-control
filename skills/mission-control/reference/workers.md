@@ -5,7 +5,7 @@ Read this before you create a workspace, start or stop a worker, or wait for eve
 ## Setup
 
 - Load `orca skills get orchestration` and `orca skills get orca-cli` once per session before the first worker. Follow the orchestration guide for liveness and recovery.
-- One orchestration Run per project: `orca orchestration run-create --objective "<project>: <name>" --json`. Write the run id in the board header; reuse it after restarts.
+- One orchestration Run per project: `orca orchestration run-create --objective "<project>: <name>" --json`. Write the run id as `orca_run: <run id>` in the front matter of the project's WORKFLOW.md: the watchdog, the dashboard and `bin/wait-event` find the project's workers only through it. Reuse it after restarts.
 - The coordinator terminal is bound to one run at a time: before a mutation (task-create, worker-start, reply, send) on another project's run, `orca orchestration run-use --id <run>`; else it fails with `consumer_fenced`.
 
 ## Workspaces
@@ -43,11 +43,16 @@ Every worker brief holds:
 - the local rules that apply to workers, copied from the playbook;
 - "Orca browser and Orca simulators only, never another browser";
 - "use the `ask` command from your preamble for blocking questions";
-- "The owner may reply directly in this chat or terminal. When that changes the work, decision or next action, publish it immediately using <home>/bin/mc-update (reference/dashboard-data.md), including while retained after worker_done. Use only real request IDs. Then send the dispatcher a one-line summary. If publishing fails, report that failure too." Include the absolute home path in this brief.
+- the absolute home path, and: "The owner may reply directly in this chat or terminal, also after your worker_done. When a reply changes the work, a decision or the next action, publish it at once with `<home>/bin/mc-update` (reference/dashboard-data.md, Direct replies), then send the dispatcher one line. Report a failed publish too."
 
 ## Waiting for events
 
-- Main wake signal: `bin/wait-event` as a background Bash command. It binds each run before it checks it, acks heartbeat-only deliveries itself, watches every PR on the boards, and exits with one JSON line: an orchestration delivery (not acked: process it, then ack), a PR state change, or a timeout.
+- Main wake signal: `bin/wait-event`, run in the background. It binds each run before it checks it, acks heartbeat-only deliveries itself, watches every PR on the boards, and exits with one JSON line:
+  - an orchestration delivery: it is not acked, so process it, then ack;
+  - a PR state change;
+  - `watchdog`: messages of the watchdog (below);
+  - `agent_activity`: a direct conversation in an item's workspace (dispatcher.md, One tick);
+  - a timeout.
 - Exactly ONE `bin/wait-event` at a time (it holds a lock and exits with `already_running` otherwise). Before you restart the waiter, let it exit by itself; if you must stop it, `orchestration check` every run first and handle what it returns.
 - Validate each `worker_done` against its dispatch, give the same agent its next step or leave it open, then ack. Never release the only agent of an open item.
 - Heartbeat messages: read, ack, answer in one line; act only on `worker_done`, `question` and `escalation`.

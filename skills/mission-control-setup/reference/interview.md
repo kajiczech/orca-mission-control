@@ -17,7 +17,7 @@ Ask only what the facts do not answer. Each question comes with your proposal an
 | `steps` | "Here is the default flow. Any step to turn off or add?" | `repo_skills`, the team's habits; keep the default when unsure |
 | `models`, budgets | "Any limit per item?" | inherit the worker from Orca Settings → Agents, no model pins or budget unless requested |
 
-For a new home propose Autonomous with tracker-files, approval-human, audit-default and the default steps. Show the four proposed permissions before saving. Keep the owner’s restrictions and leave all four off for a rehearsal.
+For a new home propose Autonomous with tracker-files, approval-human, audit-default and the default steps. Show all six proposed permissions (`tracker`, `push`, `label`, `merge`, `approval`, `release`) in plain words before saving. Keep the owner’s restrictions, and leave all six off for a rehearsal.
 
 A wrong guess costs a question; a wrong config costs trust. When the evidence is thin, say so and ask.
 

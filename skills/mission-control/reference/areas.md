@@ -15,7 +15,7 @@ Handlers are looked up first in `<home>/local/skills/<name>/`, then in the plugi
 | Area | What it decides | Status |
 |---|---|---|
 | `tracker` | where work comes from, issue status, issue keys and links | required, default `tracker-files` |
-| `approval` | who approves a PR, when the brain may label and queue it | required, default `approval-human` |
+| `approval` | who approves a PR, when autopilot may label and queue it | required, default `approval-human` |
 | `audit` | the quality gate before the push | required, default `audit-default` |
 | `releases` | what is live, what waits for release, how to release and roll back | optional |
 | `bugs` | where production bugs come from and how to rank them | optional |
