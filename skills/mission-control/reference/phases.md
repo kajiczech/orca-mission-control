@@ -33,7 +33,7 @@ Plan `<home>/projects/<project>/plans/<item>-plan.md`. It holds:
 - the manual click-through script per role;
 - the rollback.
 
-The plan holds Mermaid diagrams for the owner: the architecture, the data model (`erDiagram`) when tables change, and a sequence diagram for each main flow. The plan header names the worker that wrote it, so the owner can iterate with it directly.
+The plan holds diagrams for the owner: the architecture, the data model when tables change, and the sequence of each main flow. Draw them as plain text in code blocks: the plan page shows Mermaid as source code. The plan header names the worker that wrote it, so the owner can iterate with it directly.
 
 Show the owner the plan as soon as the first version exists: a needs.jsonl ask "read the draft plan (critic running)" with the dashboard plan link. The critic and the owner read in parallel.
 
