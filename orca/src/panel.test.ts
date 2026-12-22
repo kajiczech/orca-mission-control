@@ -105,7 +105,8 @@ test('the bundled dashboard shows the actual release scope, requires confirmatio
 type GridResize = (rows: { target: HTMLElement; contentRect: { width: number } }[]) => void
 let observed: GridResize | undefined
 
-async function replyScreen(extra: Record<string, unknown> = {}) {
+type Answer = (path: string) => Promise<Response> | undefined
+async function replyScreen(extra: Record<string, unknown> = {}, answer: Answer = () => undefined) {
   const page = parseHTML('<html><head></head><body></body></html>')
   Object.assign(globalThis, {
     window: page,
@@ -123,11 +124,14 @@ async function replyScreen(extra: Record<string, unknown> = {}) {
   const keys = new Map<string, string>()
   const posts: string[] = []
   const messages: string[] = []
+  const alerts: string[] = []
   const response = { status: 200 }
   const screen = mount({
     fetch: async (path: string, init: RequestInit) => {
       if (path === '/api') return Response.json(data)
       posts.push(path)
+      const custom = answer(path)
+      if (custom) return custom
       if (path === '/check-reviews') {
         assert.equal(init.method, 'POST')
         assert.equal(new Headers(init.headers).get('X-Mission-Control'), 'check-reviews')
@@ -136,13 +140,13 @@ async function replyScreen(extra: Record<string, unknown> = {}) {
       messages.push(JSON.parse(String(init.body)).note)
       return new Response('Sent to dispatcher', response)
     },
-    confirm: async () => false,
+    confirm: async () => true,
     localStorage: {
       getItem: (key: string) => keys.get(key),
       setItem: (k: string, v: string) => keys.set(k, v),
     },
     location: { hash: '' },
-    alert: () => {},
+    alert: (text: string) => { alerts.push(text) },
     interval: () => {},
   })
   await tick()
@@ -161,7 +165,7 @@ async function replyScreen(extra: Record<string, unknown> = {}) {
     field().dispatchEvent(event)
   }
   const status = () => document.querySelector('.resolve .rstate')?.textContent
-  return { screen, data, posts, messages, field, respond, type, enter, status, need, response }
+  return { screen, data, posts, messages, alerts, field, respond, type, enter, status, need, response }
 }
 
 test('Reviews can request a scan even on an empty board and wait for confirmation', async () => {
@@ -343,6 +347,86 @@ test('Enter retains a failed reply for a deliberate retry', async () => {
   assert.deepEqual(posts, ['/respond'])
 })
 
+test('a refused reply shows the reason', async () => {
+  const { type, enter, status } = await replyScreen({}, async () =>
+    new Response('Request changed or closed.', { status: 409 }))
+  type('Go on')
+  enter()
+  await tick()
+  assert.equal(status(), 'Request changed or closed.')
+})
+
+test('the same request id in two projects stays two requests', async () => {
+  const need = { id: 'ok', ids: ['ok'], text: 'Continue?', extra: [], kind: 'ask' }
+  const { posts, type, enter } = await replyScreen({ needs: [{ ...need, project: 'A' }, { ...need, project: 'B' }] })
+  type('Yes')
+  enter()
+  await tick()
+  assert.deepEqual(posts, ['/respond'])
+  assert.equal(document.querySelectorAll('.resolve').length, 1)
+})
+
+test('a refresh cannot re-enable a running approval or lose its answer', async () => {
+  let finish!: (response: Response) => void
+  const review = { Item: 'review-7', Phase: 'READY', _review: { number: 7, title: 'Cart', head: 'abc' } }
+  const { screen, posts } = await replyScreen({
+    needs: [], projects: [{ id: 'REVIEWS', items: [review], workers: [], prs: [] }],
+  }, () => new Promise(resolve => { finish = resolve }))
+  document.querySelector<HTMLElement>('[data-view="reviews"]')!.click()
+  const approve = () => document.querySelector<HTMLButtonElement>('.approve button')!
+  approve().click()
+  await tick()
+  await screen.refresh()
+  assert.equal(approve().disabled, true)
+  approve().click()
+  finish(new Response('Review changed.', { status: 409 }))
+  await tick()
+  assert.equal(document.querySelector('.approve .rstate')!.textContent, 'Review changed.')
+  assert.equal(approve().disabled, false)
+  approve().click()
+  await tick()
+  finish(new Response('Approved'))
+  await tick()
+  await screen.refresh()
+  assert.equal(approve(), null)
+  assert.deepEqual(posts, ['/approve?item=review-7', '/approve?item=review-7'])
+})
+
+test('freeing ports shows its result', async () => {
+  const services = [{ state: 'STALE', ports: [4000], folder: '/shop', why: 'old', age_h: 9, pid: 1 }]
+  const { posts, alerts } = await replyScreen({ services }, async () => new Response('Stopped 4000'))
+  document.querySelector<HTMLElement>('[data-cleanup]')!.click()
+  await tick()
+  assert.deepEqual(posts, ['/freeports'])
+  assert.deepEqual(alerts, ['Stopped 4000'])
+})
+
+test('links in text stay whole, never nest, and open workspaces in Orca', async () => {
+  const issue_url = 'https://linear.app/x/issue/{key}'
+  await replyScreen({
+    repos: { a: { github: 'acme/shop', tracker: { key_pattern: '[A-Z]+-\\d+', issue_url } },
+      b: { tracker: { key_pattern: 'SHOP-\\d+', issue_url } } },
+    needs: [{ id: 'a', ids: ['a'], extra: [], kind: 'ask',
+      text: 'SHOP-1 "https://x.com/a?b=1&c=2" (#12) <b> http://127.0.0.1:8765/open?path=%2Fshop' }],
+  })
+  const line = document.querySelector('.need .nw')!
+  assert.deepEqual(Array.from(line.querySelectorAll('a'), a => a.getAttribute('href')), [
+    'https://linear.app/x/issue/SHOP-1', 'https://x.com/a?b=1&c=2', 'https://github.com/acme/shop/pull/12',
+    '/open?path=%2Fshop'])
+  assert.equal(line.querySelector('a a, b'), null)
+  assert.ok(line.textContent!.startsWith('SHOP-1 "x.com/a?b=1&c=2 ↗" (#12) <b> Open in Orca'))
+})
+
+test('a malformed step id or issue pattern cannot stop the page', async () => {
+  const item = { Item: 'cart', Issues: 'SHOP-1', Phase: 'CHECK (a', _gates: { 'CHECK (a': { after: 'DESIGN', last: 'TODO' } } }
+  await replyScreen({
+    repos: { shop: { tracker: { key_pattern: '(SHOP', issue_url: 'https://example.com/{key}' } } },
+    projects: [{ id: 'P', name: 'Shop', repo: 'shop', items: [item], issues: null, workers: [], prs: [], log: [] }],
+  })
+  assert.equal(document.querySelector('#err')!.textContent, '')
+  assert.ok(document.querySelector('.box'))
+})
+
 test('Releases retains the responsible agent and falls back to the dispatcher after teardown', async () => {
   const workers = [{ tab: 'agent-1', item: 'checkout', title: 'checkout: QA', live: 'live', idle: false }]
   const { screen, field } = await replyScreen({
@@ -464,6 +548,20 @@ test('Setup is the only control before configuration and yields to the dashboard
   await tick()
   assert.equal(started, 1)
   assert.equal(mounted, 1)
+})
+
+test('the setup screen follows a changed state', async () => {
+  const { onboard } = await import('./setup')
+  const page = parseHTML('<html><head></head><body></body></html>')
+  Object.assign(globalThis, { window: page, document: page.document })
+  const states = ['error', 'new', 'ready']
+  const notes: string[] = []
+  await new Promise<void>(resolve => void onboard(async () => {
+    notes.push(document.querySelector('p')?.textContent || '')
+    return { state: states.shift()! }
+  }, async () => '', () => resolve(), 1))
+  assert.match(notes[1], /Python 3.11/)
+  assert.match(notes[2], /find your repository/)
 })
 
 test('boards without tracker projects show distinct issue links and direct agent activity', async () => {

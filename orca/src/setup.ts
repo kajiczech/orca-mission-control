@@ -52,6 +52,7 @@ export async function onboard(status: () => Promise<SetupStatus>, launch: () => 
       note.textContent = 'Could not open Front Desk. Select a local workspace and check Python 3.11+ and your default Orca agent.'
     } finally { setup.disabled = false }
   })
+  let shown = ''
   const check = async (): Promise<void> => {
     const { state, activation } = await status().catch((): SetupStatus => ({ state: 'error' }))
     if (state === 'ready') {
@@ -59,11 +60,14 @@ export async function onboard(status: () => Promise<SetupStatus>, launch: () => 
       ready(activation)
       return
     }
-    if (!setup.isConnected) {
-      document.head.append(style)
+    if (state !== shown) {
+      shown = state
       note.textContent = state === 'error' ? 'Check that Python 3.11 or later is available to Orca.' :
         state === 'new' ? 'Front Desk will find your repository and set up Autonomous mode. Review permissions before starting agents.' :
           'Continue setup in Front Desk. Your existing settings and boards will be preserved.'
+    }
+    if (!setup.isConnected) {
+      document.head.append(style)
       document.body.replaceChildren(el('main', '', el('h1', '', 'Mission Control'), note, setup))
     }
     setTimeout(check, delay)

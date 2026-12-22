@@ -1,4 +1,6 @@
 export const origin = 'https://panel.invalid'
+// Orca lets a panel wait at most 120 s for its worker, and the panel must outwait this.
+export const actionTimeout = 100000
 export type Need = {
   id: string
   revision: string

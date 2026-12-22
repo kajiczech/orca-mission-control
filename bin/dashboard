@@ -189,6 +189,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    def text(self, code, message):
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(message.encode())
+
+    def send_error(self, code, message=None, explain=None):
+        """The page shows this text next to the button, so never send the standard HTML error page."""
+        self.text(code, message or 'Request failed.')
+
     def json_body(self):
         """The request's JSON object, or {} when it is missing, too large or not an object."""
         try:
@@ -291,7 +301,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ok = bool(device in human.get('simulators', []) and path in known_workspaces())
         if ok:
             focus_workspace(path)
-            ok = orca_ok('emulator', 'attach', device, '--worktree', f'path:{path}', '--focus', timeout=120)
+            ok = orca_ok('emulator', 'attach', device, '--worktree', f'path:{path}', '--focus', timeout=90)
         self.reply(ok, b'This simulator is not listed for the item, or its workspace is gone.')
 
     def cors(self):
@@ -379,7 +389,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def free_ports(self):
         """Stop the STALE dev servers (bin/cleanup --ports --apply). Only from the dashboard button."""
-        out = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=300).stdout
+        out = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=90).stdout
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain; charset=utf-8')
         self.end_headers()
@@ -588,10 +598,6 @@ class PanelRequest(Handler):
 
     def send_response(self, code, message=None):
         self.status = code
-
-    def send_error(self, code, message=None, explain=None):
-        self.status = code
-        self.wfile.write((message or 'Request failed').encode())
 
     def send_header(self, keyword, value):
         if keyword.lower() == 'content-type':

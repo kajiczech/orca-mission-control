@@ -86,6 +86,14 @@ class Guards(unittest.TestCase):
             self.assertIn('commit_id=current', run.call_args.args[0])
             self.assertEqual(fake.codes, [200])
 
+    def test_a_refusal_is_plain_text(self):
+        fake = FakeHandler(self.dashboard, '/release')
+        headers = {}
+        fake.handler.send_header = headers.__setitem__
+        fake.handler.send_error(409, 'Deployment changed.')
+        self.assertEqual((fake.codes, fake.handler.wfile.getvalue()), ([409], b'Deployment changed.'))
+        self.assertEqual(headers['Content-Type'], 'text/plain; charset=utf-8')
+
     def test_old_release_click_cannot_approve_or_rerun(self):
         d = self.dashboard
         data = {'releases': [{'repo': 'shop', 'key': 'web', 'revision': 'new'}]}

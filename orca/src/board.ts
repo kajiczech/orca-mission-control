@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { needs, resolveNeed, type Entry, type Worker } from './needs'
-import { origin, type Request, type Result } from './protocol'
+import { actionTimeout, origin, type Request, type Result } from './protocol'
 
 type Task = {
   Item: string
@@ -97,7 +97,7 @@ async function post(data: Snapshot, req: Request, send: typeof fetch): Promise<R
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Mission-Control': action },
     redirect: 'error',
-    signal: AbortSignal.timeout(85000),
+    signal: AbortSignal.timeout(actionTimeout),
     body: JSON.stringify(payload),
   })
   return { status: result.status, text: await result.text() }
@@ -156,7 +156,7 @@ export async function dashboardRequest(req: Request, send: typeof fetch): Promis
     method: 'POST',
     headers: { 'X-Mission-Control': path.slice(1).split('?')[0] },
     redirect: 'error',
-    signal: AbortSignal.timeout(path === '/freeports' ? 300000 : 90000),
+    signal: AbortSignal.timeout(actionTimeout),
   })
   return { status: response.status, text: await response.text() }
 }

@@ -10,10 +10,13 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   let REPOS = {}, DEFAULT_REPO = null;
   const ghBase = repo => `https://github.com/${(REPOS[repo || DEFAULT_REPO] || {}).github || ''}`;
   const prUrl = (n, repo) => `${ghBase(repo)}/pull/${n}`;
+  // A handler can give a pattern that JavaScript cannot read. Its keys stay plain text.
+  function readable(pattern){
+    try { return !!new RegExp(pattern); } catch { return false; }
+  }
   function trackers(){
-    const seen = new Set();
-    return Object.values(REPOS).map(r => r.tracker || {}).filter(t => t.key_pattern && t.issue_url && !t.key_pattern.startsWith('#'))
-      .filter(t => !seen.has(t.key_pattern) && seen.add(t.key_pattern));
+    return Object.values(REPOS).map(r => r.tracker || {})
+      .filter(t => t.key_pattern && t.issue_url && !t.key_pattern.startsWith('#'));
   }
   function issueUrl(key, repo){
     const options = repo && REPOS[repo]?.tracker?.key_pattern ? [REPOS[repo].tracker] : trackers();
@@ -25,22 +28,29 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     return allowedUrl(url) ? `<a class="${cls}" href="${esc(url)}" target="_blank">${esc(key)}</a>` : esc(key);
   }
   function urlLabel(url){
-    const u = url.replace(/&amp;/g, '&');
-    if (u.startsWith(location.origin + '/open?')) return 'Open in Orca ↗';
-    const m = u.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
+    const m = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
     if (m) return `${m[1] === (REPOS[DEFAULT_REPO] || {}).github ? '' : m[1].split('/')[1] + ' '}PR #${m[2]} ↗`;
-    return u.replace(/^https?:\/\//, '').slice(0, 40) + ' ↗';
+    return url.replace(/^https?:\/\//, '').slice(0, 40) + ' ↗';
   }
-  function linkifyText(html){
-    let out = html.replace(/(^|[\s(,])#(\d{1,6})\b/g, (m, pre, n) => `${pre}<a class="lnk pr-l" href="${prUrl(n)}" target="_blank">#${n}</a>`);
-    for (const t of trackers())
-      out = out.replace(new RegExp('(?<![\\w/-])(?:' + t.key_pattern + ')(?![\\w-])', 'g'), k => issueLink(k));
-    return out;
+  function webLink(url){
+    // Agents write the dashboard's own link with its address. The address differs per window, the route does not.
+    const open = url.match(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(\/open\?path=.+)$/);
+    if (open) return `<a class="lnk" href="${esc(open[1])}">Open in Orca ↗</a>`;
+    return `<a class="lnk" href="${esc(url)}" title="${esc(url)}" target="_blank">${esc(urlLabel(url))}</a>`;
   }
-  function linkify(html){
-    // Raw URLs become links first; the #PR and issue-key rules run only on the text between them.
-    return html.split(/(https?:\/\/[^\s<]+[^\s<.,;)])/).map((part, i) =>
-      i % 2 ? `<a class="lnk" href="${part}" target="_blank">${urlLabel(part)}</a>` : linkifyText(part)).join('');
+  // One pass over the plain text, so that no rule can match inside the link of another.
+  function linkify(value){
+    const text = String(value ?? '');
+    const keys = trackers().map(t => t.key_pattern).join('|');
+    const rule = new RegExp('(?<url>https?://[^\\s<>"]*[^\\s<>"\'.,;:)])|(?<=^|[\\s(,])#(?<pr>\\d{1,6})\\b'
+      + (keys ? `|(?<![\\w/-])(?<key>${keys})(?![\\w-])` : ''), 'g');
+    let html = '', end = 0;
+    for (const m of text.matchAll(rule)) {
+      const {url, pr, key} = m.groups;
+      html += esc(text.slice(end, m.index)) + (url ? webLink(url) : pr ? prNum(pr) : issueLink(key));
+      end = m.index + m[0].length;
+    }
+    return html + esc(text.slice(end));
   }
   function orcaLink(path){
     return path ? `<a class="pill p-accent" href="/open?path=${encodeURIComponent(path)}" target="_blank" title="Switch Orca to this workspace">Open in Orca ↗</a>` : '';
@@ -100,7 +110,8 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const groups0 = stages().map(([label, steps]) => [label, steps.flatMap(st => [st,
       ...extras.filter(([, g]) => g.after === st[0]).map(([id, g]) => [id, g.label || stepLabel(id)])])]);
     const flat = groups0.flatMap(([, steps]) => steps.map(([id]) => id));
-    const extraNow = extras.map(([id]) => id).find(id => new RegExp('\\b' + id + '\\b').test(String(item.Phase || '').toUpperCase()));
+    const phaseWords = String(item.Phase || '').toUpperCase().split(/[^A-Z0-9_]+/);
+    const extraNow = extras.map(([id]) => id).find(id => phaseWords.includes(id));
     const cur = flat.indexOf(extraNow || currentStep(phase));
     const blocked = !!(phase.side && phase.side !== 'QUEUED' && phase.side !== 'PAUSED');
     let n = 0;
@@ -159,7 +170,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (e.target.matches('.resolve input')) {
       const box = e.target.closest('.resolve');
       delete box.dataset.changed;
-      replyErrors.delete(box.dataset.ids);
+      replyErrors.delete(box.dataset.need);
       replyState(box);
     }
   });
@@ -180,7 +191,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (b.matches('.relhead .jump')) document.getElementById('rollback-title').scrollIntoView();
     if (b.matches('.resolve .respond')) answerNeed(b.closest('.resolve'), 'respond');
     if (b.matches('.resolve .close')) answerNeed(b.closest('.resolve'), 'resolve');
-    if (b.matches('.approve button')) approvePr(b.closest('.approve').querySelector('textarea').dataset.n, b);
+    if (b.matches('.approve button')) approvePr(b.closest('.approve'));
     const app = b.closest('.rel[data-app]')?.dataset.app;
     if (!app) return;
     if (b.hasAttribute('data-latest')) releaseLatest(app);
@@ -245,11 +256,12 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   }
 
   // Bridge the gap until the next snapshot, including refreshes already in flight.
+  const needKey = e => JSON.stringify([e.project || '', e.ids]);
   const answered = new Set();
   function resolveBox(d, e){
     const agent = e.agent;
-    const tip = 'reply-tip-' + encodeURIComponent(JSON.stringify(e.ids));
-    return `<div class="resolve" data-ids="${esc(JSON.stringify(e.ids))}" data-revision="${esc(e.revision)}" data-project="${esc(e.project || '')}" data-line="${esc((e.item ? e.item + ': ' : '') + e.text)}" data-agent="${esc(agent || '')}">
+    const tip = 'reply-tip-' + encodeURIComponent(needKey(e));
+    return `<div class="resolve" data-need="${esc(needKey(e))}" data-revision="${esc(e.revision)}" data-line="${esc((e.item ? e.item + ': ' : '') + e.text)}" data-agent="${esc(agent || '')}">
       <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send" placeholder="Reply to ${agent ? 'agent and dispatcher' : 'dispatcher'}">
       <span class="reply-action">
         <button class="respond" aria-describedby="${tip}" disabled>Respond</button>
@@ -258,15 +270,40 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       <button class="close">Mark resolved</button>
       <span class="rstate" role="status"></span></div>`;
   }
+  const post = (path, body) => fetch(path, {method: 'POST', body: body && JSON.stringify(body),
+    headers: {'Content-Type': 'application/json', 'X-Mission-Control': path.slice(1).split('?')[0]}});
+  const redraw = () => keepTyping(() => renderView(window.lastData));
+  // Running clicks and their last answer. A refresh rebuilds the cards, so the page elements cannot hold them.
+  const results = new Map();
+  async function perform(key, pending, path, body){
+    if (results.get(key)?.busy) return;
+    results.set(key, {text: pending, busy: true});
+    redraw();
+    let result;
+    try {
+      const r = await post(path, body);
+      result = {text: await r.text(), ok: r.ok};
+    } catch {
+      result = {text: 'Could not confirm the result. Check it before you try again.'};
+    }
+    results.set(key, result);
+    redraw();
+    return result;
+  }
+  function resultState(key){
+    const r = results.get(key);
+    if (!r) return '';
+    return `<span class="rstate ${r.busy ? '' : r.ok ? 'ok' : 'bad'}" role="status">${r.busy ? SPIN : ''}${esc(r.text)}</span>`;
+  }
   const SPIN = '<span class="spin" aria-hidden="true"></span>';
   const waiting = (el, text) => { el.innerHTML = SPIN + esc(text); };
   const sending = new Set(), replyErrors = new Map();
   function replyState(box){
-    const field = box.querySelector('input'), busy = sending.has(box.dataset.ids);
+    const field = box.querySelector('input'), busy = sending.has(box.dataset.need);
     field.disabled = busy || !!(window.lastData.dry || window.lastData.syncing);
     const changed = !!box.dataset.changed;
     box.querySelector('.respond').disabled = field.disabled || changed || !field.value.trim();
-    const status = box.querySelector('.rstate'), error = replyErrors.get(box.dataset.ids);
+    const status = box.querySelector('.rstate'), error = replyErrors.get(box.dataset.need);
     status.classList.toggle('bad', !!error);
     status.textContent = changed ? 'Request or recipient changed. Check and edit your reply before sending.' : error || '';
     const close = box.querySelector('.close');
@@ -282,26 +319,25 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (!e.repeat) answerNeed(e.target.closest('.resolve'), 'respond');
   }, true);
   async function answerNeed(box, action){
-    const {ids:key, project, line, agent, changed} = box.dataset;
+    const {need: key, line, agent, changed} = box.dataset;
     const field = box.querySelector('input'), note = field.value;
     if (changed || field.disabled || sending.has(key) || (action === 'respond' && !note.trim())) return;
-    const ids = JSON.parse(key);
+    const [project, ids] = JSON.parse(key);
     sending.add(key);
     replyErrors.delete(key);
     replyState(box);
-    const findBox = () => [...document.querySelectorAll('.resolve')].find(el => el.dataset.ids === key);
+    const findBox = () => [...document.querySelectorAll('.resolve')].find(el => el.dataset.need === key);
     try {
-      const r = await fetch('/'+action, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Mission-Control': action},
-        body: JSON.stringify({ids, project, line, agent, note, revision: box.dataset.revision})});
+      const r = await post('/' + action, {ids, project, line, agent, note, revision: box.dataset.revision});
       if (!r.ok) {
-        replyErrors.set(key, 'Could not confirm delivery. Check before retrying.');
+        replyErrors.set(key, r.status < 500 ? await r.text() : 'Could not confirm delivery. Check before retrying.');
         return;
       }
       drafts.delete(fieldKey(field));
       const current = findBox();
       if (current) current.querySelector('input').value = '';
       answered.add(key);
-      keepTyping(() => renderView(window.lastData));
+      redraw();
     } catch {
       replyErrors.set(key, 'Delivery unconfirmed. Check before retrying.');
     } finally {
@@ -326,7 +362,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
         <td class="muted">${esc(x.age || '')}</td><td></td></tr>`).join('');
     el.innerHTML = `<div class="card svc">
       <div class="svchead"><span>${servers.length} dev server${servers.length === 1 ? '' : 's'} · ${docker.reduce((a, x) => a + x.count, 0)} Docker containers</span>
-      ${stale ? `<button class="relbtn" data-cleanup><span class="dot"></span>Free ${stale} stale port${stale === 1 ? '' : 's'}</button>` : '<span class="pill p-ok">no stale dev servers</span>'}</div>
+      ${stale ? `<button class="relbtn" data-cleanup ${results.get('freeports')?.busy ? 'disabled' : ''}><span class="dot"></span>Free ${stale} stale port${stale === 1 ? '' : 's'}</button>` : '<span class="pill p-ok">no stale dev servers</span>'}</div>
       <table>${rows || '<tr><td colspan=6 class="muted">No local dev server is running.</td></tr>'}${drows}</table></div>`;
   }
 
@@ -336,7 +372,9 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     return shown.includes(v) ? v : 'projects';
   }
   function renderMode(d){
-    REPOS = d.repos || {}; DEFAULT_REPO = Object.keys(REPOS)[0] || null;
+    REPOS = d.repos || {};
+    for (const r of Object.values(REPOS)) if (!readable(r.tracker?.key_pattern)) r.tracker = {};
+    DEFAULT_REPO = Object.keys(REPOS)[0] || null;
     document.getElementById('nav-reviews').style.display = d.areas && d.areas.team_reviews === 'on' ? '' : 'none';
     document.getElementById('nav-releases').style.display = d.areas && d.areas.releases === 'on' ? '' : 'none';
     document.getElementById('dry').style.display = d.dry ? 'block' : 'none';
@@ -382,7 +420,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const isRev = e => e.project === 'REVIEWS' || (!e.project && /\breview-\d+|\bREVIEWS\b|Review ready/i.test(e.text));
     const ready = rev ? rev.items.filter(it => /READY/.test(it.Phase || '')).length : 0;
     document.getElementById('revcount').textContent = ready || '';
-    const needs = (d.needs || []).filter(e => !answered.has(JSON.stringify(e.ids)));
+    const needs = (d.needs || []).filter(e => !answered.has(needKey(e)));
     const part = view === 'reviews'
       ? {...d, projects: rev ? [rev] : [], needs: needs.filter(isRev)}
       : view === 'releases' ? {...d, projects: [], needs: needs.filter(e => /^deploy/.test(e.kind) || /\brelease/i.test(e.text || '')), elsewhere: needs.length}
@@ -451,14 +489,15 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       const latestShips = prs.filter(p => (a.latest_ships || []).includes(p.sha));
       const seenRuns = new Set();
       const latestRow = a.latest ? prs.findIndex(p => p.run?.run_id === a.latest.run_id) : -1;
-      const latestButton = `<button class="go" data-latest="1">Release latest</button>`;
+      const off = results.get('release:' + aid(a))?.busy ? 'disabled' : '';
+      const latestButton = `<button class="go" data-latest="1" ${off}>Release latest</button>`;
       function releaseControl(p, i) {
         if (i === latestRow) return latestButton;
         const run = p.run?.run_id;
         if (!run || run === a.latest?.run_id || seenRuns.has(run))
           return `<span class="why">${esc(p.no_run || '')}</span>`;
         seenRuns.add(run);
-        return `<button class="go small" data-upto="${i}">Release up to here</button>`;
+        return `<button class="go small" data-upto="${i}" ${off}>Release up to here</button>`;
       }
       const rows = prs.map((p, i) => `<div class="relpr" data-i="${i}">
           <div><div class="t">${esc(readableTitle(p.title))} ${prNum(p.number, a.repo)}</div>
@@ -475,7 +514,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           ? `${latestRow < 0 ? latestButton : ''}
              <span class="m">ships ${latestShips.length} PR${latestShips.length === 1 ? '' : 's'} · ${shaLink(a.latest.sha, a.repo)}</span>
              <a class="pill p-mute" href="${linkTarget(a.latest.url)}" target="_blank">waiting run ↗</a>`
-          : `<span class="m">${prs.length ? 'No deploy run waits for approval yet.' : 'Nothing to release.'}</span>`}${relState('release', aid(a))}</div>
+          : `<span class="m">${prs.length ? 'No deploy run waits for approval yet.' : 'Nothing to release.'}</span>`}${resultState('release:' + aid(a))}</div>
         ${rows}</div>`;
     }).join('') || '<div class="card muted"><span class="spin" aria-hidden="true"></span>Loading the deploys from GitHub…</div>';
     document.getElementById('rollback').innerHTML = apps.filter(a => !a.error).map(a => `<div class="card rel" data-app="${esc(aid(a))}">
@@ -486,45 +525,35 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
             ${h.removes.length ? `<div class="m">removes ${h.removes.length} PR${h.removes.length === 1 ? '' : 's'}:<br>${h.removes.map(u => `${prNum(u.number, a.repo)} ${esc(u.title)}`).join('<br>')}</div>` : ''}
             ${h.warnings.length ? `<div class="warns">${h.warnings.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</div>` : ''}</div>
           <div class="acts">${h.can_rerun
-            ? `<button class="go small back" data-rollback="${esc(h.run_id)}">Rollback</button>`
+            ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get('rollback:' + aid(a))?.busy ? 'disabled' : ''}>Rollback</button>`
             : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join('') || '<div class="m">No earlier successful production deploy found.</div>'}
-        <div class="latest">${relState('rollback', aid(a))}</div></div>`).join('');
+        <div class="latest">${resultState('rollback:' + aid(a))}</div></div>`).join('');
   }
   const relApp = id => (window.lastData.releases || []).find(a => aid(a) === id);
   function shipList(prs){ return prs.map(p => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join('\n') || '  (no PR under the app paths; the run ships other changes)'; }
-  // The last answer per card survives the 15 s refresh.
-  const relResults = {};
-  const relState = (action, key) => { const r = relResults[action + ':' + key]; return `<span class="rstate ${r ? r.tone : ''}">${r && r.tone === 'wait' ? SPIN : ''}${esc(r ? r.text : '')}</span>`; };
-  async function postRelease(action, key, runId, card, question){
-    if (!(await confirm(question))) return;
-    if (!card.isConnected) return alert('The list changed. Check the release and try again.');
-    const show = (text, tone) => { relResults[action + ':' + key] = {text, tone}; const st = card.querySelector('.rstate'); st.className = 'rstate ' + tone; tone === 'wait' ? waiting(st, text) : st.textContent = text; };
-    card.querySelectorAll('button').forEach(b => b.disabled = true);
-    show(action === 'release' ? 'approving…' : 'starting the re-run…', 'wait');
-    try {
-      const r = await fetch('/' + action, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Mission-Control': action},
-        body: JSON.stringify({app: relApp(key).key, repo: relApp(key).repo, run_id: runId, revision: relApp(key).revision})});
-      show(await r.text(), r.ok ? 'ok' : 'bad');
-    } catch (e) { show('Failed: ' + e, 'bad'); }
-    keepTyping(() => renderView(window.lastData));
+  async function postRelease(action, app, runId, question, label){
+    const {key, repo, revision} = app;
+    if (await confirm(question, label))
+      await perform(`${action}:${aid(app)}`, action === 'release' ? 'approving…' : 'starting the re-run…', '/' + action,
+        {app: key, repo, run_id: runId, revision});
   }
   function releaseQuestion(a, prs){
     const warns = shipWarnings(a, prs);
     return `Release ${a.name} to production (${a.environment})?\n\nThese PRs ship:\n${shipList(prs)}` + (warns.length ? `\n\nWarnings:\n${warns.map(w => '  ⚠ ' + w).join('\n')}` : '');
   }
   function releaseLatest(key){
-    const a = relApp(key), card = document.querySelector(`#rellist .rel[data-app="${key}"]`);
-    postRelease('release', key, a.latest.run_id, card, releaseQuestion(a, a.prs.filter(p => a.latest_ships.includes(p.sha))));
+    const a = relApp(key);
+    postRelease('release', a, a.latest.run_id, releaseQuestion(a, a.prs.filter(p => a.latest_ships.includes(p.sha))), 'Release to production');
   }
   function releaseUpTo(key, i){
-    const a = relApp(key), card = document.querySelector(`#rellist .rel[data-app="${key}"]`);
-    postRelease('release', key, a.prs[i].run.run_id, card, releaseQuestion(a, a.prs.slice(i)));
+    const a = relApp(key);
+    postRelease('release', a, a.prs[i].run.run_id, releaseQuestion(a, a.prs.slice(i)), 'Release to production');
   }
   function rollBack(key, runId){
-    const a = relApp(key), h = a.history.find(x => x.run_id === runId), card = document.querySelector(`#rollback .rel[data-app="${key}"]`);
+    const a = relApp(key), h = a.history.find(x => x.run_id === runId);
     const q = `Roll back ${h.title} on ${a.name}?\n\nThis removes:\n${h.removes.map(u => `  #${u.number} ${u.title}`).join('\n') || '  (no PR under the app paths)'}\n\nIt re-runs the production deploy of ${h.target_sha.slice(0, 10)}, which then waits for your approval in GitHub like any production deploy.`
       + (h.warnings.length ? `\n\nWarnings:\n${h.warnings.map(w => '  ⚠ ' + w).join('\n')}` : '');
-    postRelease('rollback', key, runId, card, q);
+    postRelease('rollback', a, runId, q, 'Start rollback');
   }
   // Hovering a release button marks the PRs that ship together: that PR and every older one.
   document.addEventListener('mouseover', e => {
@@ -537,9 +566,9 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const b = e.target.closest('#rellist button'); if (b) b.closest('.rel').querySelectorAll('.relpr.ships').forEach(r => r.classList.remove('ships'));
   });
   async function freePorts(){
-    const r = await fetch('/freeports', {method: 'POST', headers: {'X-Mission-Control': 'freeports'}});
-    const w = window.open('', '_blank');
-    if (w) w.document.body.innerHTML = '<pre style="font:13px ui-monospace,Menlo,monospace;white-space:pre-wrap">' + esc(await r.text()) + '</pre>';
+    if (!(await confirm('Stop the stale development servers listed here?', 'Free ports'))) return;
+    const result = await perform('freeports', 'Stopping…', '/freeports');
+    if (result) await alert(result.text);
   }
   // The grid's resolved tracks follow the actual panel width. Keep every link for lightbox navigation.
   function fitReviewShots(button){
@@ -602,13 +631,13 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     el.innerHTML = items.length ? items.map(it => {
       const r = it._review || {}, n = r.number || String(it.PR || '').match(/\d+/)?.[0] || '';
       const ph = String(it.Phase || '').match(/[A-Z_]{4,}/)?.[0] || it.Phase || '';
-      const url = prUrl(n, rev.repo);
+      const url = prUrl(n, rev.repo), sent = results.get(approveKey(n, r.head)), approved = r.approved || sent?.ok;
       const shots = reviewShots(rev, it);
       const files = (r.files || []).map(f => `<div><a href="${url}/files" target="_blank">${esc(f.path)}</a> <span class="add">+${f.add}</span> <span class="del">-${f.del}</span></div>`).join('');
       const det = (k, title, body) => `<details data-k="${n}-${k}" ${open.has(n + '-' + k) || (k === 'shots' && !closed.has(n + '-' + k)) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
       const expanded = open.has(n + '-all') || ((!r.approved || r.since) && !closed.has(n + '-all'));
-      return `<details class="card rev ${r.approved ? 'done' : ''}" data-k="${n}-all" ${expanded ? 'open' : ''}><summary class="revsum">
-        <div class="revhead"><div><div class="t">${r.approved ? '<span class="pill p-ok appr">✓ Approved</span> ' : ''}${r.since ? `<span class="pill p-warn appr">changed since your approval</span> ` : ''}${esc(r.title || it['Last event'] || it.Item)}</div>
+      return `<details class="card rev ${approved ? 'done' : ''}" data-k="${n}-all" ${expanded ? 'open' : ''}><summary class="revsum">
+        <div class="revhead"><div><div class="t">${approved ? '<span class="pill p-ok appr">✓ Approved</span> ' : ''}${r.since ? `<span class="pill p-warn appr">changed since your approval</span> ` : ''}${esc(r.title || it['Last event'] || it.Item)}</div>
           <div class="m">${esc(r.author || '')} · ${esc(it.Issues || '')} · ${esc(r.branch || '')} · +${r.additions ?? '?'} −${r.deletions ?? '?'} in ${(r.files || []).length} files · ${esc(it.Ports || '')}</div></div>
           ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? 'p-ok' : 'p-warn'}">${esc(reviewStatus(it.Phase))}</span>` : ''}</div></summary>
         <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it).replace(/<a class="pill sp s-check"[\s\S]*?<\/a>|<a class="testbtn rev"[\s\S]*?<\/a>/g, '') : ''}
@@ -619,23 +648,21 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           <div class="files m">${r.since.files.map(f => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join('<br>')}</div></div>` : ''}
         ${det('guide', 'Review guide', `<div class="guide">${reviewGuide(r)}</div>`)}
         ${files ? det('files', `Changed files · ${(r.files || []).length}`, `<div class="files">${files}</div>`) : ''}
-        <div class="approve">${r.approved ? '<span class="pill p-ok">✓ You approved this PR</span>' : `<textarea data-n="${n}" data-head="${esc(r.head)}" placeholder="Optional comment with the approval">${esc(notes[n] || '')}</textarea><button>✓ Approve on GitHub</button><span class="astate"></span>`}</div>
+        <div class="approve">${approved ? '<span class="pill p-ok">✓ You approved this PR</span>' : `<textarea data-n="${n}" data-head="${esc(r.head)}" placeholder="Optional comment with the approval">${esc(notes[n] || '')}</textarea><button ${sent?.busy ? 'disabled' : ''}>✓ Approve on GitHub</button>${resultState(approveKey(n, r.head))}`}</div>
       </details>`;
     }).join('') : '<div class="card muted">No review requests right now. When a teammate asks you to review a PR, it shows here.</div>';
     el.querySelectorAll('.review-more').forEach(b => reviewGridObserver.observe(b.previousElementSibling));
   }
-  async function approvePr(n, btn){
-    if (!(await confirm(`Approve PR #${n} on GitHub as you?`))) return;
-    if (!btn.isConnected) return alert('The review changed. Check it and try again.');
-    const box = btn.closest('.approve'), st = box.querySelector('.astate');
-    btn.disabled = true; waiting(st, 'approving…');
-    const r = await fetch(`/approve?item=review-${n}`, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Mission-Control': 'approve'}, body: JSON.stringify({note: box.querySelector('textarea').value, head: box.querySelector('textarea').dataset.head})});
-    const text = await r.text();
-    if (r.ok) { box.innerHTML = '<span class="pill p-ok">✓ You approved this PR</span>'; const card = box.closest('details.rev'); setTimeout(() => { card.open = false; card.classList.add('done'); }, 1200); } else { st.textContent = text; btn.disabled = false; }
+  const approveKey = (n, head) => `approve:${n}:${head}`;
+  async function approvePr(box){
+    const field = box.querySelector('textarea'), {n, head} = field.dataset, note = field.value;
+    if (!(await confirm(`Approve PR #${n} on GitHub as you?`, 'Approve on GitHub'))) return;
+    const result = await perform(approveKey(n, head), 'approving…', `/approve?item=review-${n}`, {note, head});
+    if (result?.ok) document.querySelector(`.rev[data-k="${n}-all"]`)?.removeAttribute('open');
   }
   document.addEventListener('click', e => {
     const a = e.target.closest('.views a'); if (!a) return;
-    e.preventDefault(); localStorage.setItem('view', a.dataset.view); if (window.lastData) keepTyping(() => renderView(window.lastData));
+    e.preventDefault(); localStorage.setItem('view', a.dataset.view); if (window.lastData) redraw();
   });
 
   const NEED_LABEL = {phase: '', deploy: 'deploy approval', deploy_failed: 'deploy failed', ask: 'Decision', watchdog: 'watchdog'};
@@ -648,8 +675,8 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       if (path === 'board.md') return `<a class="lnk" href="#${encodeURIComponent(project)}">View project</a>`;
       return `<a class="lnk" href="/plan?f=${encodeURIComponent(project + '/' + path)}" target="_blank">View plan ↗</a>`;
     }
-    const label = link.startsWith('/') ? link.split('/').pop() + ' ↗' : urlLabel(link);
-    return `<a class="lnk" href="${esc(link)}" title="${esc(link)}" target="_blank">${esc(label)}</a>`;
+    if (!link.startsWith('/')) return webLink(link);
+    return `<a class="lnk" href="${esc(link)}" title="${esc(link)}" target="_blank">${esc(link.split('/').pop())} ↗</a>`;
   }
   function readableTitle(text){
     return String(text || '').replace(/^(?:feat|fix|perf|style|test|refactor|docs|build|chore|ci|revert)(?:\([^)]*\))?!?:\s*/i, '')
@@ -692,7 +719,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const head = `${e.project_name ? `<span class="pill p-mute">${esc(e.project_name)}</span> ` : ''}${e.item ? `<b>${esc(it ? taskTitle(p, it) : readableTitle(e.item.replace(/[-_]+/g, " ")))}</b> ` : ''}`
       + (state ? `<span class="pill ${e.kind === 'deploy_failed' ? 'p-bad' : 'p-warn'}">${esc(state)}</span> ` : '')
       + (it ? prLinks(it.PR, p.repo) : '') + orcaLink(e.path);
-    const line = (text, link) => `<div class="nw">${linkify(esc(text))} ${needLink(link)}</div>`;
+    const line = (text, link) => `<div class="nw">${linkify(text)} ${needLink(link)}</div>`;
     const lines = line(e.text, e.link) + e.extra.map(x => line(x.text, x.link)).join('');
     const test = e.test && p && it ? humanTestLinks(p, it) : '';
     return `${head}<div class="talkrow">${talkLinks(d, p, it)}</div>${lines}${test}${resolveBox(d, e)}`;
@@ -811,8 +838,8 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           <div class="top"><span class="name" data-item="${esc(it.Item)}" title="${esc(it.Item)}">${esc(taskTitle(p, it))}</span>${phasePill(it.Phase, ph)}${costPill(it._cost)}<span style="margin-left:auto">${orcaLink(it._path)}</span></div>
           ${pipeline(ph, it)}
           ${/OWNER_TRY|HUMAN_TEST/.test(String(it.Phase || '')) ? humanTestLinks(p, it) : ''}
-          ${show.wait ? `<div class="wait">${linkify(esc(it['Waiting for'] || ''))}</div>` : ''}
-          ${show.wait && it._latest ? `<div class="latest"><time>${esc(it._latest.at.startsWith(new Date().toLocaleDateString('sv')) ? it._latest.at.slice(11) : it._latest.at.slice(5, 10).replace('-', '.') + ' ' + it._latest.at.slice(11))}</time> ${linkify(esc(it._latest.text.slice(0, 280)))}</div>` : ''}
+          ${show.wait ? `<div class="wait">${linkify(it['Waiting for'])}</div>` : ''}
+          ${show.wait && it._latest ? `<div class="latest"><time>${esc(it._latest.at.startsWith(new Date().toLocaleDateString('sv')) ? it._latest.at.slice(11) : it._latest.at.slice(5, 10).replace('-', '.') + ' ' + it._latest.at.slice(11))}</time> ${linkify(it._latest.text.slice(0, 280))}</div>` : ''}
           ${show.wait ? sessionActivity(it) : ''}
           ${(it.ship_blockers || []).length ? `<div class="blockers" title="${esc((it.label_blockers || []).length ? 'Not labelled: ' + it.label_blockers.join('; ') : '')}"><b>Not queued yet:</b> ${it.ship_blockers.map(esc).join(' · ')}</div>` : ''}
           ${show.pr ? `<div class="sub"><h4>Pull request</h4>${prHtml}</div>` : ''}
@@ -828,7 +855,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       const linked = p.issues === null && !p.tracker_project && !p.tracker_url;
       const logHtml = [...p.log].reverse().map(l => {
         const m = l.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})?\s*(.*)$/);
-        return `<li>${m && m[2] ? `<time>${m[2]}</time>` : ''}${linkify(esc(m ? m[3] : l))}</li>`;
+        return `<li>${m && m[2] ? `<time>${m[2]}</time>` : ''}${linkify(m ? m[3] : l)}</li>`;
       }).join('');
       return `<div class="project">
         <div class="boxes">${cards}</div>
@@ -842,17 +869,17 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
 
   window.addEventListener('hashchange', () => {
     localStorage.setItem('project', decodeURIComponent(location.hash.slice(1)));
-    if (window.lastData) keepTyping(() => renderView(window.lastData));
+    if (window.lastData) redraw();
   });
   // A refresh rebuilds the page: keep what the owner is typing (text, focus, cursor) in every note box.
   function fieldKey(f){
-    const box = f.closest('[data-ids]');
-    return box ? 'resolve:' + box.dataset.ids : f.dataset.n ? 'note:' + f.dataset.n : null;
+    const box = f.closest('[data-need]');
+    return box ? 'resolve:' + box.dataset.need : f.dataset.n ? 'note:' + f.dataset.n : null;
   }
   const drafts = new Map();
   function recipientKey(f){
     const box = f.closest('.resolve');
-    return box && JSON.stringify([box.dataset.project, box.dataset.agent, box.dataset.line, box.dataset.revision]);
+    return box && JSON.stringify([box.dataset.agent, box.dataset.line, box.dataset.revision]);
   }
   function keepTyping(render){
     let focus = null;
@@ -882,7 +909,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (a.querySelector('.spin')) return;
     a.insertAdjacentHTML('afterbegin', '<span class="spin" aria-hidden="true"></span>');
     const path = a.getAttribute('href');
-    fetch(path, {method: 'POST', headers: {'X-Mission-Control': path.slice(1, path.indexOf('?'))}}).then(r => r.ok ? null : r.text().then(t => alert(t || 'Orca could not open it')))
+    post(path).then(r => r.ok ? null : r.text().then(t => alert(t || 'Orca could not open it')))
       .catch(err => alert('Could not refresh Mission Control: ' + err))
       .finally(() => a.querySelector('.spin')?.remove());
   });
@@ -901,7 +928,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       if (d.phase_table) { PHASES = d.phase_table.order; ALIAS = d.phase_table.aliases; SIDES = d.phase_table.side; SIDE_ALIAS = d.phase_table.side_aliases || {};
         DRIVERS = Object.fromEntries(d.phase_table.steps.map(st => [st.name, st.driver])); }
       for (const key of answered) {
-        if (!(d.needs || []).some(e => JSON.stringify(e.ids) === key)) answered.delete(key);
+        if (!(d.needs || []).some(e => needKey(e) === key)) answered.delete(key);
       }
       window.lastData = d;
       keepTyping(() => renderView(d));
@@ -929,5 +956,5 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     }
   }
   refresh(); interval(refresh, 15000);
-  return {refresh, redraw: () => keepTyping(() => renderView(window.lastData)), renderMarkdown}
+  return {refresh, redraw, renderMarkdown}
 }

@@ -35,8 +35,7 @@ export function reviewCheck(fetch) {
     try {
       const response = await fetch('/check-reviews', {method: 'POST', headers: {'X-Mission-Control': 'check-reviews'}})
       if (response.ok) snapshot = {...snapshot, review_check: {state: 'pending'}}
-      else error = response.headers.get('content-type')?.includes('text/html')
-        ? 'Check failed. Refresh and retry.' : await response.text()
+      else error = await response.text()
     } catch {
       error = 'Could not confirm the request. Check the connection.'
     } finally {
