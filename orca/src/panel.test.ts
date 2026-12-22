@@ -119,7 +119,7 @@ async function replyScreen(extra: Record<string, unknown> = {}, answer: Answer =
       disconnect() { observed = undefined }
     },
   })
-  const need = { id: 'a', ids: ['a'], text: 'What next?', extra: [], kind: 'ask' }
+  const need = { id: 'a', ids: ['a'], text: 'What next?', extra: [], kind: 'ask', revision: 'first' }
   const data = { areas: { releases: "on", team_reviews: "on" }, at: 1, projects: [], needs: [need], releases: [], history: [], ...extra }
   const keys = new Map<string, string>()
   const posts: string[] = []
@@ -296,7 +296,7 @@ test('drafts survive tab switches and changed requests require checking before R
   for (const name of ['history', 'projects'])
     document.querySelector<HTMLElement>('[data-view="' + name + '"]')!.click()
   assert.equal(field().value, 'Hello')
-  need.text = 'Changed request'
+  need.revision = 'second'
   await screen.refresh()
   assert.equal(respond().disabled, true)
   assert.equal(field().value, 'Hello')
@@ -418,13 +418,27 @@ test('links in text stay whole, never nest, and open workspaces in Orca', async 
 })
 
 test('a malformed step id or issue pattern cannot stop the page', async () => {
-  const item = { Item: 'cart', Issues: 'SHOP-1', Phase: 'CHECK (a', _gates: { 'CHECK (a': { after: 'DESIGN', last: 'TODO' } } }
+  const item = { Item: 'cart', Issues: 'SHOP-1', Phase: 'CHECK (a', _phase: { phase: null, unknown: 'CHECK' },
+    _gates: { 'CHECK (a': { after: 'DESIGN', last: 'TODO' } } }
   await replyScreen({
     repos: { shop: { tracker: { key_pattern: '(SHOP', issue_url: 'https://example.com/{key}' } } },
     projects: [{ id: 'P', name: 'Shop', repo: 'shop', items: [item], issues: null, workers: [], prs: [], log: [] }],
   })
   assert.equal(document.querySelector('#err')!.textContent, '')
   assert.ok(document.querySelector('.box'))
+})
+
+test('the pipeline marks the step that the server found, also an added one', async () => {
+  const phase_table = { order: ['DESIGN', 'BUILDING', 'DONE'], steps: [{ name: 'DESIGN', driver: 'WORKER' }] }
+  const project = { id: 'P', name: 'Shop', repo: 'shop', issues: null, workers: [], prs: [], log: [] }
+  const item = { Item: 'cart', Phase: 'BUILDING', _phase: { phase: 'BUILDING' } }
+  await replyScreen({ phase_table, projects: [{ ...project, items: [item] }] })
+  const now = () => document.querySelector('.dn.now')!.textContent
+  assert.equal(now(), 'build')
+  const added = { Item: 'cart', Phase: 'COPY_CHECK', _phase: { phase: null, unknown: 'COPY_CHECK' },
+    _gates: { COPY_CHECK: { after: 'BUILDING', label: 'copy check', last: 'TODO' } } }
+  await replyScreen({ phase_table, projects: [{ ...project, items: [added] }] })
+  assert.equal(now(), 'copy check')
 })
 
 test('Releases retains the responsible agent and falls back to the dispatcher after teardown', async () => {
@@ -446,7 +460,7 @@ test('Releases retains the responsible agent and falls back to the dispatcher af
         ids: ['one'],
         project: 'SHOP',
         item: 'checkout',
-        get agent() { return workers[0]?.tab },
+        get agent() { return workers[0]?.tab || '' },
         text: 'Decide the release',
         extra: [],
         kind: 'ask',
@@ -457,11 +471,11 @@ test('Releases retains the responsible agent and falls back to the dispatcher af
   const link = () => document.querySelector('.need .talk')?.getAttribute('href')
   assert.equal(link(), '/agent?terminal=agent-1')
   assert.ok(document.querySelector('.need')?.textContent?.includes('Cart layout'))
-  assert.equal(field().closest('.resolve')?.getAttribute('data-agent'), 'agent-1')
+  assert.match(field().placeholder, /agent and dispatcher/)
   workers.length = 0
   await screen.refresh()
   assert.equal(link(), '/agent?terminal=desk')
-  assert.equal(field().closest('.resolve')?.getAttribute('data-agent'), '')
+  assert.equal(field().placeholder, 'Reply to dispatcher')
 })
 
 test('Reviews shows a single responsive row before a folded guide and preserves disclosure choices', async () => {
@@ -565,7 +579,7 @@ test('the setup screen follows a changed state', async () => {
 })
 
 test('boards without tracker projects show distinct issue links and direct agent activity', async () => {
-  const item = { Item: 'checkout', Issues: 'SHOP-1, SHOP-1', Phase: 'DESIGN',
+  const item = { Item: 'checkout', Issues: 'SHOP-1, SHOP-1', Phase: 'DESIGN', _phase: { phase: 'DESIGN' },
     _session: { at: Date.now(), newer: true, state: 'done' } }
   const p = { id: 'P', name: 'Checkout', repo: 'shop', items: [item], issues: null, workers: [], prs: [], log: [] }
   await replyScreen({ projects: [p], repos: { shop: { tracker: {

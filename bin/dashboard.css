@@ -35,7 +35,7 @@ h2{font-size:16px;margin-bottom:12px}
 h3{font-size:16px}
 section,.project{margin-bottom:28px}
 .muted,.empty,.m,.w{color:var(--muted);font-size:13px}
-header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,.resolve,.acts,.approve,.rel .latest,.pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,.resolve,.acts,.approve,.rel .latest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header{gap:10px;min-height:74px;padding:14px 0;margin-bottom:22px;border-bottom:1px solid var(--line)}
 .logo{width:31px;height:31px;border-radius:9px;display:grid;place-items:center;background:var(--action);color:var(--on-action)}
 .views{margin-left:clamp(6px,2.4vw,36px);gap:3px}
@@ -227,7 +227,6 @@ body:has(#lightbox.on){overflow:hidden}
 .relpr .t{font-weight:550;font-size:13.5px}
 .relpr .why{max-width:260px;color:var(--muted);text-align:right;font-size:12px}
 .relpr .acts{justify-content:flex-end}
-.relpr .pills{gap:5px;margin-top:4px}
 .rel button.small{padding:5px 10px;font-size:12px}
 .rel details{margin-top:6px}.rel summary{font-size:12.5px}
 @media(max-width:900px){

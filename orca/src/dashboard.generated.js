@@ -2079,8 +2079,7 @@ function renderMarkdown(text) {
 // ../bin/ui/dashboard.js
 var linkTarget = (value) => allowedUrl(value) ? esc(value) : "#";
 function start({ fetch, confirm, alert, localStorage, location, interval, shotAttribute }) {
-  let PHASES = ["DESIGN", "PLAN_REVIEW", "SIGNOFF", "BUILDING", "OWNER_TRY", "AUDIT", "REVIEW", "MANUAL_TEST", "PUSHED", "SHEPHERD", "APPROVAL", "QUEUE", "SHIP_CHECK", "DONE"];
-  let ALIAS = { HUMAN_TEST: "OWNER_TRY", BRAINSTORM: "DESIGN", PLAN: "DESIGN", CI: "SHEPHERD", LABELLED: "APPROVAL", MERGED: "SHIP_CHECK", RELEASED: "SHIP_CHECK", VERIFIED: "SHIP_CHECK" };
+  let PHASES = [], DRIVERS = {};
   let REPOS = {}, DEFAULT_REPO = null;
   const ghBase = (repo) => `https://github.com/${(REPOS[repo || DEFAULT_REPO] || {}).github || ""}`;
   const prUrl = (n, repo) => `${ghBase(repo)}/pull/${n}`;
@@ -2099,7 +2098,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     const t = options2.find((t2) => new RegExp("^(?:" + t2.key_pattern + ")$").test(key));
     return t?.issue_url ? t.issue_url.replace("{key}", encodeURIComponent(key.replace(/^#/, ""))) : null;
   }
-  function issueLink(key, cls = "lnk lin-l", repo) {
+  function issueLink(key, cls = "lnk", repo) {
     const url = issueUrl(key, repo);
     return allowedUrl(url) ? `<a class="${cls}" href="${esc(url)}" target="_blank">${esc(key)}</a>` : esc(key);
   }
@@ -2134,23 +2133,6 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   function prLinks(text, repo) {
     const nums = [...String(text || "").matchAll(/#(\d{1,6})\b/g)].map((m) => m[1]);
     return nums.map((n) => `<a class="pill p-info" href="${prUrl(n, repo)}" target="_blank">PR #${n} \u2197</a>`).join("");
-  }
-  let SIDES = ["SIGNOFF_OWNER", "BLOCKED_OWNER", "BLOCKED_APPROVAL", "FAILED", "QUEUED", "PAUSED", "READY"];
-  let SIDE_ALIAS = {};
-  let DRIVERS = { SIGNOFF: "OWNER", OWNER_TRY: "OWNER" };
-  function phaseOf(text) {
-    const t = String(text || "").toUpperCase();
-    const found = [...SIDES, ...Object.keys(SIDE_ALIAS)].find((s) => new RegExp("(^|[^A-Z0-9_])" + s + "([^A-Z0-9_]|$)").test(t));
-    const side = SIDE_ALIAS[found] || found;
-    let best = -1, bestPos = Infinity;
-    for (const name of [...PHASES, ...Object.keys(ALIAS)]) {
-      const m = t.match(new RegExp("\\b" + name + "\\b"));
-      if (m && m.index < bestPos) {
-        bestPos = m.index;
-        best = PHASES.indexOf(ALIAS[name] || name);
-      }
-    }
-    return { index: best, side };
   }
   const STAGES = [
     ["Design", ["DESIGN", "PLAN_REVIEW", "SIGNOFF"]],
@@ -2190,7 +2172,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   function currentStep(phase) {
     if (phase.side === "SIGNOFF_OWNER" && PHASES.includes("SIGNOFF")) return "SIGNOFF";
     if (phase.side === "BLOCKED_APPROVAL") return "APPROVAL";
-    return phase.index >= 0 ? PHASES[phase.index] : null;
+    return phase.phase;
   }
   function pipeline(phase, item) {
     const gates = item._gates || {}, known = new Set(PHASES);
@@ -2200,8 +2182,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       ...extras.filter(([, g]) => g.after === st[0]).map(([id, g]) => [id, g.label || stepLabel(id)])
     ])]);
     const flat = groups0.flatMap(([, steps]) => steps.map(([id]) => id));
-    const phaseWords = String(item.Phase || "").toUpperCase().split(/[^A-Z0-9_]+/);
-    const extraNow = extras.map(([id]) => id).find((id) => phaseWords.includes(id));
+    const extraNow = extras.map(([id]) => id).find((id) => id === phase.unknown);
     const cur = flat.indexOf(extraNow || currentStep(phase));
     const blocked = !!(phase.side && phase.side !== "QUEUED" && phase.side !== "PAUSED");
     let n = 0;
@@ -2224,14 +2205,14 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       return `<div class="dg ${gstate}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
     }).join("");
     const detail = String(item.Phase || "").replace(/_/g, " ").toLowerCase();
-    const caption = phase.side === "QUEUED" || detail === PHASES[phase.index]?.replace(/_/g, " ").toLowerCase() ? "" : detail;
+    const caption = phase.side === "QUEUED" || detail === phase.phase?.replace(/_/g, " ").toLowerCase() ? "" : detail;
     return `<div class="dstep">${groups}</div>${caption ? `<div class="now-cap">${esc(caption.slice(0, 90))}</div>` : ""}`;
   }
   function phasePill(text, phase) {
     if (phase.side === "QUEUED") return '<span class="pill p-mute">queued</span>';
     if (phase.side === "PAUSED") return '<span class="pill p-mute">paused</span>';
     if (phase.side) return `<span class="pill p-warn">${esc(phase.side.replace("_", " ").toLowerCase())}</span>`;
-    if (phase.index >= 0) return `<span class="pill sp">${esc(PHASES[phase.index].replace("_", " ").toLowerCase())}</span>`;
+    if (phase.phase) return `<span class="pill sp">${esc(phase.phase.replace("_", " ").toLowerCase())}</span>`;
     return `<span class="pill p-mute">${esc(String(text).slice(0, 30) || "\u2014")}</span>`;
   }
   function prPills(pr) {
@@ -2351,8 +2332,8 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     if (!h) return "";
     const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ""))} is not running \u2014 the brain is restarting it</span>` : "";
     const test = h.url && h.up !== false ? `<a class="testbtn" href="/testtab?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}" target="_blank">\u25B6 Test here: ${esc(h.url.replace(/^https?:\/\//, ""))} \u2197</a>` : "";
-    const steps = /^review-\d+$/.test(it.Item) ? "" : `<a class="pill sp s-check" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + h.file)}" target="_blank">${/^review-/.test(it.Item) ? "Review guide and my take" : "Test steps"} \u2197</a>`;
-    const sims = (h.simulators || []).map((dev) => `<a class="pill sp s-build" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">\u{1F4F1} ${esc(dev)} \u2197</a>`).join("");
+    const steps = /^review-\d+$/.test(it.Item) ? "" : `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + h.file)}" target="_blank">Test steps \u2197</a>`;
+    const sims = (h.simulators || []).map((dev) => `<a class="pill sp" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">\u{1F4F1} ${esc(dev)} \u2197</a>`).join("");
     return `<div class="testrow">${test}${down}${sims}${steps}</div>`;
   }
   function talkLinks(d, project, item) {
@@ -2365,7 +2346,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   function resolveBox(d, e) {
     const agent = e.agent;
     const tip = "reply-tip-" + encodeURIComponent(needKey(e));
-    return `<div class="resolve" data-need="${esc(needKey(e))}" data-revision="${esc(e.revision)}" data-line="${esc((e.item ? e.item + ": " : "") + e.text)}" data-agent="${esc(agent || "")}">
+    return `<div class="resolve" data-need="${esc(needKey(e))}" data-revision="${esc(e.revision)}">
       <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send" placeholder="Reply to ${agent ? "agent and dispatcher" : "dispatcher"}">
       <span class="reply-action">
         <button class="respond" aria-describedby="${tip}" disabled>Respond</button>
@@ -2426,7 +2407,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     if (!e.repeat) answerNeed(e.target.closest(".resolve"), "respond");
   }, true);
   async function answerNeed(box, action) {
-    const { need: key, line, agent, changed } = box.dataset;
+    const { need: key, revision, changed } = box.dataset;
     const field = box.querySelector("input"), note = field.value;
     if (changed || field.disabled || sending.has(key) || action === "respond" && !note.trim()) return;
     const [project, ids] = JSON.parse(key);
@@ -2435,7 +2416,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     replyState(box);
     const findBox = () => [...document.querySelectorAll(".resolve")].find((el) => el.dataset.need === key);
     try {
-      const r = await post("/" + action, { ids, project, line, agent, note, revision: box.dataset.revision });
+      const r = await post("/" + action, { ids, project, note, revision });
       if (!r.ok) {
         replyErrors.set(key, r.status < 500 ? await r.text() : "Could not confirm delivery. Check before retrying.");
         return;
@@ -2566,7 +2547,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     return `<span title="${esc(new Date(iso).toLocaleString())}">${rel}</span>`;
   }
   const shaLink = (sha, repo) => `<a class="sha" href="${ghBase(repo)}/commit/${esc(sha)}" target="_blank">${esc(sha.slice(0, 10))}</a>`;
-  const prNum = (n, repo) => n ? `<a class="lnk pr-l" href="${prUrl(n, repo)}" target="_blank">#${n}</a>` : "";
+  const prNum = (n, repo) => n ? `<a class="lnk" href="${prUrl(n, repo)}" target="_blank">#${n}</a>` : "";
   const aid = (a) => `${a.repo}/${a.key}`;
   function shipWarnings(app, prs) {
     const out = [];
@@ -2600,7 +2581,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       const rows = prs.map((p, i) => `<div class="relpr" data-i="${i}">
           <div><div class="t">${esc(readableTitle(p.title))} ${prNum(p.number, a.repo)}</div>
             <div class="m">${esc(p.author)} \xB7 merged ${ago(p.merged)} \xB7 ${shaLink(p.sha, a.repo)}</div>
-            ${((w) => w.length ? `<div class="warns">${w.map((x) => `<div class="warn">\u26A0 ${esc(x)}</div>`).join("")}</div>` : "")(shipWarnings(a, [p]))}</div>
+            ${((w) => w.length ? `<div>${w.map((x) => `<div class="warn">\u26A0 ${esc(x)}</div>`).join("")}</div>` : "")(shipWarnings(a, [p]))}</div>
           <div class="acts">${releaseControl(p, i)}</div></div>`).join("");
       return `<div class="card rel" data-app="${esc(aid(a))}">
         <div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span>
@@ -2619,7 +2600,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
           <div><div class="t">${shaLink(h.sha, a.repo)} ${prNum(h.number, a.repo)} ${esc(h.title)}</div>
             <div class="m">went live ${ago(h.at)}${h.url ? ` \xB7 <a href="${linkTarget(h.url)}" target="_blank">run \u2197</a>` : ""}</div>
             ${h.removes.length ? `<div class="m">removes ${h.removes.length} PR${h.removes.length === 1 ? "" : "s"}:<br>${h.removes.map((u) => `${prNum(u.number, a.repo)} ${esc(u.title)}`).join("<br>")}</div>` : ""}
-            ${h.warnings.length ? `<div class="warns">${h.warnings.map((w) => `<div class="warn">\u26A0 ${esc(w)}</div>`).join("")}</div>` : ""}</div>
+            ${h.warnings.length ? `<div>${h.warnings.map((w) => `<div class="warn">\u26A0 ${esc(w)}</div>`).join("")}</div>` : ""}</div>
           <div class="acts">${h.can_rerun ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get("rollback:" + aid(a))?.busy ? "disabled" : ""}>Rollback</button>` : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join("") || '<div class="m">No earlier successful production deploy found.</div>'}
         <div class="latest">${resultState("rollback:" + aid(a))}</div></div>`).join("");
   }
@@ -2767,7 +2748,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
         <div class="revhead"><div><div class="t">${approved ? '<span class="pill p-ok appr">\u2713 Approved</span> ' : ""}${r.since ? `<span class="pill p-warn appr">changed since your approval</span> ` : ""}${esc(r.title || it["Last event"] || it.Item)}</div>
           <div class="m">${esc(r.author || "")} \xB7 ${esc(it.Issues || "")} \xB7 ${esc(r.branch || "")} \xB7 +${r.additions ?? "?"} \u2212${r.deletions ?? "?"} in ${(r.files || []).length} files \xB7 ${esc(it.Ports || "")}</div></div>
           ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? "p-ok" : "p-warn"}">${esc(reviewStatus(it.Phase))}</span>` : ""}</div></summary>
-        <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it).replace(/<a class="pill sp s-check"[\s\S]*?<\/a>|<a class="testbtn rev"[\s\S]*?<\/a>/g, "") : ""}
+        <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it) : ""}
           <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} \u2197</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed \u2197</a>${orcaLink(it._path)}${talkLinks(window.lastData, rev, it)}</div>
         ${shots ? det("shots", `Screenshots \xB7 ${(it._shots || []).length}${it._shot_run ? ` \xB7 ${esc(it._shot_run.replace("run-", "run "))}` : ""}${it._shot_pending ? " \xB7 a new run is being taken" : ""}`, `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + "-shots")}"></button>`) : it._shot_pending ? '<p class="muted">Screenshots are being taken\u2026</p>' : ""}
         ${r.since ? `<div class="since"><b>Changed since your approval</b> \xB7 <a href="${linkTarget(r.since.url)}" target="_blank">diff since approval \u2197</a>${sinceVerdict(r.guide)}
@@ -2927,15 +2908,15 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     document.getElementById("projects").innerHTML = d.projects.filter((p) => p.id === current).map((p) => {
       const used = /* @__PURE__ */ new Set();
       const prByNum = Object.fromEntries(p.prs.map((pr) => [String(pr.number), pr]));
-      const cards = p.items.filter((it) => !it._in_history && !/^\s*DONE\b/.test(String(it.Phase || ""))).map((it) => {
-        const ph = phaseOf(it.Phase);
+      const cards = p.items.filter((it) => !it._in_history && it._phase.phase !== "DONE").map((it) => {
+        const ph = it._phase;
         const agents2 = p.workers.filter((w) => w.item === it.Item);
         agents2.forEach((w) => used.add(w.id));
         const prs2 = [...String(it.PR || "").matchAll(/#(\d+)\b/g)].map((m) => m[1]);
         const prHtml = prs2.map((n) => {
           const pr = prByNum[n];
           const rel = pr?.release;
-          const relPill = rel ? `<a class="relbtn ${rel.state === "failed" ? "bad" : rel.state === "approval" ? "ask" : ""}" href="${linkTarget(rel.url)}" target="_blank">${rel.state === "releasing" ? SPIN : '<span class="dot"></span>'}${rel.state === "failed" ? "Release failed \u2014 open the deploy run" : rel.state === "approval" ? "Prod deploy waits for your approval \u2014 approve it" : "Releasing \u2014 watch the deploy"} \u2197</a>` : "";
+          const relPill = rel ? `<a class="relbtn ${rel.state === "failed" ? "bad" : ""}" href="${linkTarget(rel.url)}" target="_blank">${rel.state === "releasing" ? SPIN : '<span class="dot"></span>'}${rel.state === "failed" ? "Release failed \u2014 open the deploy run" : rel.state === "approval" ? "Prod deploy waits for your approval \u2014 approve it" : "Releasing \u2014 watch the deploy"} \u2197</a>` : "";
           return `<div class="pr"><a class="pill p-info" href="${prUrl(n, p.repo)}" target="_blank">PR #${n} \u2197</a>${pr ? prPills(pr) : ""}</div>${pr && pr.title ? `<a class="prtitle" href="${prUrl(n, p.repo)}" target="_blank">${esc(pr.title)}</a>` : ""}${relPill}`;
         }).join("") || '<div class="empty">No PR yet.</div>';
         const issues = boardKeys(p, it);
@@ -2943,8 +2924,8 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
         const agentHtml = agents2.map((w) => `<div class="agent"><span class="ad ${w.live === "live" ? "live" : "other"}"></span>
           <div style="flex:1"><div class="t">${esc(w.title.split(":").slice(1).join(":").trim() || w.title)}</div><div class="w">${w.idle ? "idle (kept)" : esc(w.live)}</div></div>${agentLink(w)}</div>`).join("") || '<div class="empty">No agent running.</div>';
         const ws = String(it.Worktree || it["Orca workspace (branch)"] || "").split("/").pop();
-        const st = ph.index >= 0 ? stageIndex(PHASES[ph.index]) : -1;
-        const finished = st === STAGES.length - 1 || /DONE|MERGED|RELEASED|VERIFIED/.test(String(it.Phase || ""));
+        const st = stageIndex(ph.phase);
+        const finished = st === STAGES.length - 1;
         const early = st >= 0 && st <= 1;
         const plans = it._plans || [];
         const show = {
@@ -2959,7 +2940,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
         return `<div class="box">
           <div class="top"><span class="name" data-item="${esc(it.Item)}" title="${esc(it.Item)}">${esc(taskTitle(p, it))}</span>${phasePill(it.Phase, ph)}${costPill(it._cost)}<span style="margin-left:auto">${orcaLink(it._path)}</span></div>
           ${pipeline(ph, it)}
-          ${/OWNER_TRY|HUMAN_TEST/.test(String(it.Phase || "")) ? humanTestLinks(p, it) : ""}
+          ${ph.phase === "OWNER_TRY" ? humanTestLinks(p, it) : ""}
           ${show.wait ? `<div class="wait">${linkify(it["Waiting for"])}</div>` : ""}
           ${show.wait && it._latest ? `<div class="latest"><time>${esc(it._latest.at.startsWith((/* @__PURE__ */ new Date()).toLocaleDateString("sv")) ? it._latest.at.slice(11) : it._latest.at.slice(5, 10).replace("-", ".") + " " + it._latest.at.slice(11))}</time> ${linkify(it._latest.text.slice(0, 280))}</div>` : ""}
           ${show.wait ? sessionActivity(it) : ""}
@@ -3001,17 +2982,13 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     return box ? "resolve:" + box.dataset.need : f.dataset.n ? "note:" + f.dataset.n : null;
   }
   const drafts = /* @__PURE__ */ new Map();
-  function recipientKey(f) {
-    const box = f.closest(".resolve");
-    return box && JSON.stringify([box.dataset.agent, box.dataset.line, box.dataset.revision]);
-  }
   function keepTyping(render2) {
     let focus = null;
     document.querySelectorAll("input[type=text], textarea").forEach((f) => {
       const k = fieldKey(f);
       if (!k) return;
       if (f.value) {
-        if (!f.closest("[data-changed]")) drafts.set(k, { value: f.value, recipient: recipientKey(f) });
+        if (!f.closest("[data-changed]")) drafts.set(k, { value: f.value, revision: f.closest(".resolve")?.dataset.revision });
       } else drafts.delete(k);
       if (f === document.activeElement) focus = { k, start: f.selectionStart, end: f.selectionEnd };
     });
@@ -3021,7 +2998,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       if (!k) return;
       const draft = drafts.get(k), box = f.closest(".resolve");
       if (draft && !f.value) f.value = draft.value;
-      if (box && draft && draft.recipient !== recipientKey(f)) box.dataset.changed = "true";
+      if (box && draft && draft.revision !== box.dataset.revision) box.dataset.changed = "true";
       if (box) replyState(box);
       if (focus && focus.k === k) {
         f.focus();
@@ -3055,9 +3032,6 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       window.pageVersion = window.pageVersion || d.version;
       if (d.phase_table) {
         PHASES = d.phase_table.order;
-        ALIAS = d.phase_table.aliases;
-        SIDES = d.phase_table.side;
-        SIDE_ALIAS = d.phase_table.side_aliases || {};
         DRIVERS = Object.fromEntries(d.phase_table.steps.map((st) => [st.name, st.driver]));
       }
       for (const key of answered) {
@@ -3138,7 +3112,7 @@ h2{font-size:16px;margin-bottom:12px}
 h3{font-size:16px}
 section,.project{margin-bottom:28px}
 .muted,.empty,.m,.w{color:var(--muted);font-size:13px}
-header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,.resolve,.acts,.approve,.rel .latest,.pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,.resolve,.acts,.approve,.rel .latest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header{gap:10px;min-height:74px;padding:14px 0;margin-bottom:22px;border-bottom:1px solid var(--line)}
 .logo{width:31px;height:31px;border-radius:9px;display:grid;place-items:center;background:var(--action);color:var(--on-action)}
 .views{margin-left:clamp(6px,2.4vw,36px);gap:3px}
@@ -3330,7 +3304,6 @@ body:has(#lightbox.on){overflow:hidden}
 .relpr .t{font-weight:550;font-size:13.5px}
 .relpr .why{max-width:260px;color:var(--muted);text-align:right;font-size:12px}
 .relpr .acts{justify-content:flex-end}
-.relpr .pills{gap:5px;margin-top:4px}
 .rel button.small{padding:5px 10px;font-size:12px}
 .rel details{margin-top:6px}.rel summary{font-size:12.5px}
 @media(max-width:900px){

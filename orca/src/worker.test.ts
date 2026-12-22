@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { frontDesk, open } from './worker'
 import { home, localOrca } from './runtime'
 import { origin } from './protocol'
-import { dashboardRequest, revisions, trackerHosts, type Snapshot } from './board'
+import { dashboardRequest, trackerHosts } from './board'
 import { showLink } from './browser'
 
 async function harness(titles: string[] = [], truncated = false) {
@@ -37,33 +37,21 @@ test('reuses the front desk and refuses ambiguous or incomplete lists', async ()
     [[], true],
   ] as const) {
     const { api, worker, creates } = await harness([...titles], truncated)
-    if (titles[0] === 'mission-control-dispatcher') assert.equal((await frontDesk(api, target, true, prepareDesk)).terminalId, '1')
+    if (titles[0] === 'mission-control-dispatcher') assert.equal(await frontDesk(api, target, false, prepareDesk), '1')
     else await assert.rejects(frontDesk(api, target, false, prepareDesk), /uniquely/)
     assert.deepEqual(creates(), [])
     await worker.deactivate()
   }
 })
 
-test('opening Front Desk upgrades a fixed dry session once without sending it commands', async () => {
-  const { api, worker, host } = await harness(['Mission Control · Front Desk'])
-  await api.storage.set('frontDesk', { home, workspaceId: target.id, terminalId: '0' })
-  assert.equal((await frontDesk(api, target, false, prepareDesk)).terminalId, 'native')
-  host.respond('terminal.list', { terminals: [{ id: 'native', title: 'Desk' }], truncated: false })
-  assert.equal((await frontDesk(api, target, false, prepareDesk)).terminalId, 'native')
-  assert.equal(host.callsOf('agent.launch').length, 1)
-  assert.deepEqual(host.callsOf('terminal.sendText'), [])
-  await worker.deactivate()
-})
-
 test('Orca launches the default and reuses the saved terminal after a rename or workspace switch', async () => {
   const { api, worker, host, creates } = await harness(['mission-control-dispatcher'])
   const desk = await frontDesk(api, target, false, prepareDesk)
-  assert.equal(desk.terminalId, 'native')
+  assert.equal(desk, 'native')
   assert.deepEqual(host.callsOf('agent.launch'), [{ workspaceId: 'home', ...await prepareDesk() }])
   host.respond('terminal.list', { terminals: [{ id: 'native', title: 'Agent chose this title' }], truncated: false })
   const next = await frontDesk(api, { ...target, id: 'other' }, false, async () => { throw Error('duplicate launch') })
-  assert.equal(next.workspace.id, 'home')
-  assert.equal(next.terminalId, 'native')
+  assert.equal(next, 'native')
   assert.equal(host.callsOf('agent.launch').length, 1)
   assert.deepEqual(creates(), [])
   await worker.deactivate()
@@ -122,34 +110,14 @@ test('a custom tracker opens on its own host only', async () => {
     await assert.rejects(showLink('/home', url, call, 8765, hosts))
   assert.equal(calls.length, 1)
 })
-const data: Snapshot = {
+
+const data = {
   at: 1,
-  needs: [],
-  history: [],
-  projects: [
-    {
-      id: 'REVIEWS',
-      name: 'Reviews',
-      items: [
-        { Item: 'review-12', Phase: 'READY', _review: { number: 12, head: 'abc' }, _shots: ['web/demo.png'] },
-      ],
-    },
-  ],
-  releases: [
-    {
-      repo: 'store',
-      key: 'shop',
-      latest: { run_id: 42 },
-      prs: [{ run: { run_id: 41 } }],
-      history: [
-        { run_id: 39, can_rerun: true },
-        { run_id: 38, can_rerun: false },
-      ],
-    },
-  ],
+  projects: [{ id: 'REVIEWS', items: [{ Item: 'review-12', _shots: ['web/demo.png'] }] }],
 }
 function server() {
   const actions: string[] = []
+  const bodies: unknown[] = []
   const send: typeof fetch = async (url, init) => {
     if (url === origin + '/api') return Response.json(data)
     if (String(url).startsWith(origin + '/shot?'))
@@ -157,39 +125,28 @@ function server() {
     assert.equal(init?.method, 'POST')
     assert.equal(init?.redirect, 'error')
     actions.push(new Headers(init?.headers).get('X-Mission-Control')!)
+    bodies.push(init?.body)
     return new Response('ok')
   }
-  return { actions, send }
+  return { actions, bodies, send }
 }
 test('review checks use a fixed local POST without caller-supplied arguments', async () => {
   const { actions, send } = server()
   await assert.rejects(dashboardRequest({ path: '/check-reviews?to=other' }, send))
-  assert.equal((await dashboardRequest({ path: '/check-reviews', body: '{}' }, send)).status, 409)
   await dashboardRequest({ path: '/check-reviews' }, send)
   assert.deepEqual(actions, ['check-reviews'])
 })
-test('deployment, rollback and approval are scoped to displayed, unchanged, eligible targets', async () => {
-  const { actions, send } = server()
-  const tags = revisions(data)
-  const run = (path: string, run_id: number, revision = tags['app:store/shop']) =>
-    dashboardRequest({ path, body: JSON.stringify({ repo: 'store', app: 'shop', run_id }), revision }, send)
-  for (const result of [
-    await run('/release', 42, 'changed'),
-    await dashboardRequest({ path: '/release', body: JSON.stringify({ repo: 'other', app: 'shop', run_id: 42 }),
-      revision: tags['app:store/shop'] }, send),
-    await run('/rollback', 38),
-    await run('/rollback', 42),
-    await run('/release', 39),
-  ])
-    assert.equal(result.status, 409)
-  const approve = { path: '/approve?item=review-12', body: '{"note":"Reviewed"}' }
-  assert.equal((await dashboardRequest({ ...approve, revision: 'old' }, send)).status, 409)
-  assert.deepEqual(actions, [])
-  await run('/release', 42)
-  await run('/release', 41)
-  await run('/rollback', 39)
-  await dashboardRequest({ ...approve, revision: tags['review:review-12'] }, send)
-  assert.deepEqual(actions, ['release', 'release', 'rollback', 'approve'])
+test('an action reaches the collector unchanged, and only a known one', async () => {
+  const { actions, bodies, send } = server()
+  const body = '{"app":"shop","run_id":42,"revision":"shown"}'
+  const known = ['/release', '/rollback', '/respond', '/resolve', '/approve?item=review-12']
+  for (const path of known) await dashboardRequest({ path, body }, send)
+  assert.deepEqual(actions, ['release', 'rollback', 'respond', 'resolve', 'approve'])
+  assert.deepEqual(bodies, known.map(() => body))
+  for (const path of ['/release/x', '/release?x=1', '/approve?item=cart', '/approve?item=review-12&x=1', '/other'])
+    await assert.rejects(dashboardRequest({ path, body }, send))
+  await assert.rejects(dashboardRequest({ path: '/release', body: 'x'.repeat(64001) }, send), /Invalid body/)
+  assert.equal(actions.length, known.length)
 })
 test('all Orca navigation buttons use authenticated POSTs', async () => {
   const { actions, send } = server()
@@ -213,7 +170,6 @@ test('attachments stay scoped to the current card and routes are constrained', a
   for (const invalid of [
     'https://outside.test/api',
     '//outside.test',
-    '/release',
     '/plan?f=../file.md',
     path + 'x',
     path.replace('/web/', '/../'),

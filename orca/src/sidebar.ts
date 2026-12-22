@@ -3,7 +3,7 @@ import { mount } from './dashboard.generated.js'
 import { button, div, el } from './dom'
 import { actionTimeout, origin, type Action, type Request } from './protocol'
 
-const dashboard = window as Window & { lastData?: { _revisions?: Record<string, string> } }
+const dashboard = window as Window & { lastData?: unknown }
 const bridge = window.orca.plugin
 const request = (input: Request) => bridge.request('dashboard.request', input, { timeoutMs: actionTimeout + 10000 })
 const storage = (() => {
@@ -81,13 +81,6 @@ async function open(action: Action) {
       : 'Orca could not open this selection. Check your workspace and try again.')
   }
 }
-function revision(path: string, body: string) {
-  const tags = dashboard.lastData?._revisions || {}
-  const input = JSON.parse(body)
-  if (input.ids) return tags['need:' + JSON.stringify(input.ids)]
-  if (input.app) return tags['app:' + input.repo + '/' + input.app]
-  return tags['review:' + new URL(path, origin).searchParams.get('item')]
-}
 
 let reading = false
 async function api(path: string, init?: RequestInit) {
@@ -95,7 +88,7 @@ async function api(path: string, init?: RequestInit) {
   const read = path === '/api'
   if (read) reading = true
   try {
-    const result = await request(body ? { path, body, revision: revision(path, body) } : { path })
+    const result = await request(body ? { path, body } : { path })
     if (read && result.status === 428) {
       window.location.reload()
       throw Error('Setup required')

@@ -122,16 +122,17 @@ class Guards(unittest.TestCase):
         app = {'repo': 'shop', 'key': 'web', 'revision': 'r', 'latest': {'run_id': 42},
                'prs': [{'run': {'run_id': 41}}],
                'history': [{'run_id': 39, 'can_rerun': True, 'job_id': 5}, {'run_id': 38, 'can_rerun': False}]}
-        cases = [('release', 42, 200), ('release', 41, 200), ('release', 39, 409), ('rollback', 39, 200),
-                 ('rollback', 38, 409), ('rollback', 42, 409)]
+        cases = [('release', 42, 'old', 409), ('release', 42, 'r', 200), ('release', 41, 'r', 200),
+                 ('release', 39, 'r', 409), ('rollback', 39, 'old', 409), ('rollback', 39, 'r', 200),
+                 ('rollback', 38, 'r', 409), ('rollback', 42, 'r', 409)]
         with mock.patch.object(d, 'data', return_value=({'releases': [app]}, 0)), \
                 mock.patch.object(d.build, 'ensure'), \
                 mock.patch.object(d.areas, 'call', return_value={'ok': True, 'message': 'done'}) as call:
-            for action, run_id, code in cases:
+            for action, run_id, revision, code in cases:
                 call.reset_mock()
                 fake = FakeHandler(d, '/' + action)
                 fake.handler.headers['X-Mission-Control'] = action
-                fake.handler.json_body = lambda: dict(repo='shop', app='web', run_id=run_id, revision='r')
+                fake.handler.json_body = lambda: dict(repo='shop', app='web', run_id=run_id, revision=revision)
                 fake.handler.do_POST()
                 self.assertEqual((fake.codes, call.called), ([code], code == 200), (action, run_id))
 
