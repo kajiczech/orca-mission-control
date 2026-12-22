@@ -118,6 +118,17 @@ class Call(unittest.TestCase):
         rows = [json.loads(line) for line in open(os.path.join(home, 'actions.jsonl'))]
         self.assertEqual(rows[0]['argv'], ['area', 'tracker', 'set-status', 'SHOP-1', 'DONE'])
 
+    def test_a_failed_write_leaves_a_line_with_its_exit_code(self):
+        home = make_home(writes='tracker = true', adapter_body='raise SystemExit(4)')
+        with self.assertRaises(areas.AreaUnavailable):
+            areas.call('tracker', 'set-status', 'SHOP-1', 'DONE', home=home)
+        rows = [json.loads(line) for line in open(os.path.join(home, 'actions.jsonl'))]
+        self.assertEqual([(r['exit_code'], r['undo']) for r in rows], [(4, '')])
+
+    def test_a_backlog_issue_is_a_valid_state(self):
+        home = make_home(adapter_body=ISSUES.replace('TODO', 'BACKLOG'))
+        self.assertEqual(areas.call('tracker', 'issues', 'P', home=home)[0]['state'], 'BACKLOG')
+
     def test_unknown_command_rejected(self):
         home = make_home(adapter_body=ISSUES)
         with self.assertRaises(areas.UnknownCommand):

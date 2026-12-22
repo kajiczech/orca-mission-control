@@ -4,7 +4,7 @@ Read this when the bugs area is on: for the intake (first tick of each day, then
 
 ## Ranking
 
-Fix the most impactful bug first. `areas.call('bugs', 'rank')` (or the handler's adapter `rank --top 10`) returns the open bugs the brain has not handled, best first, with the reason for each score.
+Fix the most impactful bug first. `areas.call('bugs', 'rank')` (or the handler's adapter `rank --top 10`) returns the open bugs that Mission Control has not handled, best first, with the reason for each score.
 
 ## RANK (only when the bug project has a free slot)
 

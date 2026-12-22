@@ -107,7 +107,7 @@ def _rest_kind(path):
     return 'push'
 
 
-def _gh_api(args, body):
+def _gh_api(args):
     """('read', None) or ('write', kind) for `gh api ...`. A read is a known shape; everything else is a write."""
     method, fields, data_file, words, unknown = _gh_api_parse(args)
     path = words[0] if words else ''
@@ -126,13 +126,13 @@ def _gh_api(args, body):
     return 'write', _rest_kind(path)
 
 
-def _gh(args, body):
+def _gh(args):
     while args and (args[0] in ('-R', '--repo') or args[0].startswith('--repo=')):
         args = args[1:] if '=' in args[0] else args[2:]
     if not args:
         return 'read', None
     if args[0] == 'api':
-        return _gh_api(args[1:], body)
+        return _gh_api(args[1:])
     words, rest = [], list(args)
     while rest and len(words) < 2:
         arg = rest.pop(0)
@@ -247,7 +247,7 @@ def _git(args):
                 and ('--list' in flags or len(flags) == len(rest) - 1)):
         return 'read', None
     runs_commands = (verb == 'rebase' and any(a in ('-x', '--exec') or a.startswith(('--exec=', '-x')) for a in rest)) \
-        or rest[:2] in (['submodule', 'foreach'], ['bisect', 'run'])
+        or rest[:2] == ['submodule', 'foreach']
     # Only known local verbs are local work; push and any other verb (subtree push, send-pack, lfs, an alias,
     # filter-branch) or a local verb that runs commands can change the remote.
     return ('write', None) if verb in GIT_LOCAL and not runs_commands else ('write', 'push')
@@ -273,7 +273,7 @@ def classify(tool, args, body=None):
     if args == ['--version']:
         return 'read', None
     if tool == 'gh':
-        return _gh(args, body)
+        return _gh(args)
     if tool == 'git':
         return _git(args)
     if tool == 'orca':
@@ -397,9 +397,10 @@ def main():
         sys.exit(127)
     log(verdict, tool, logged, kind)
     code = proc.passthrough([real, *args], input=body)
-    if verdict == 'write' and kind and code == 0 and os.environ.get('MC_NO_ACTION_LOG') != '1':
+    if verdict == 'write' and kind and os.environ.get('MC_NO_ACTION_LOG') != '1':
         from lib import actions
-        actions.append(kind, [tool, *logged], os.getcwd(), os.environ.get('MC_ITEM'), actions.undo_hint([tool, *logged], kind))
+        undo = actions.undo_hint([tool, *logged], kind) if code == 0 else ''
+        actions.append(kind, [tool, *logged], os.getcwd(), os.environ.get('MC_ITEM'), undo, exit_code=code)
     sys.exit(code)
 
 

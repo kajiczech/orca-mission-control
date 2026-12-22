@@ -53,7 +53,8 @@ def _step_part(step, home, skill):
     path = os.path.join(home, 'local', 'steps', step.spec) if step.spec else os.path.join(skill, 'steps', f'{step.name}.md')
     if step.spec and not os.path.isfile(path):
         raise BuildError(f'step {step.name}: spec local/steps/{step.spec} not found')
-    text = _read(path).strip() if os.path.isfile(path) else f'### {step.name}\n\nDriver: {step.driver}.'
+    text = _read(path).strip() if os.path.isfile(path) else f'### {step.name}'
+    text += f'\n\nDriver: {step.driver}.'
     extra = [f'{k}: {v}' for k, v in (('agent', step.agent), ('model', step.model), ('effort', step.effort),
                                        ('budget_tokens', step.budget_tokens), ('budget_minutes', step.budget_minutes)) if v]
     return (path if os.path.isfile(path) else None), text + ('\n\n' + ', '.join(extra) if extra else '')

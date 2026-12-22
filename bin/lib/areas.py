@@ -11,7 +11,7 @@ import sys
 from lib import actions, config, proc
 
 READ = 'READ'
-ISSUE_STATES = ('TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELED')
+ISSUE_STATES = ('BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELED')
 VERDICTS = ('NONE', 'PENDING', 'APPROVED', 'CHANGES', 'LOCKED')
 # command -> READ, or the write kind that must be on. notify `send` is allowed in every mode except MC_DRY.
 CONTRACT = 1  # handlers declare `contract: 1` in SKILL.md; raise it when a command or its JSON shape changes
@@ -127,14 +127,19 @@ def call(area, command, *args, repo_id=None, timeout=60, home=None):
     env = {**os.environ, 'MC_SETTINGS': json.dumps(handler.settings), 'MC_REPO': json.dumps(repo),
            'MISSION_CONTROL_HOME': cfg.home, 'MC_PLUGIN': config.PLUGIN, 'MC_NO_ACTION_LOG': '1'}
     result = _run_adapter(adapter, [command, *map(str, args)], env, timeout)
+    writes = kind not in (READ, 'notify')
+
+    def record(undo=''):
+        actions.append(kind, ['area', area, command, *map(str, args)], os.getcwd(), os.environ.get('MC_ITEM'), undo,
+                       home=cfg.home, exit_code=result.returncode)
     if result.returncode != 0:
+        if writes:
+            record()
         raise AreaUnavailable(f'{area} {command}: exit {result.returncode}: {(result.stderr or result.stdout).strip()[:300]}')
     try:
         data = json.loads(result.stdout or 'null')
     except json.JSONDecodeError as error:
         raise AreaUnavailable(f'{area} {command}: output is not JSON: {error}') from error
-    if kind not in (READ, 'notify'):
-        undo = (data.get('undo') if isinstance(data, dict) else None) or actions.undo_hint([], kind)
-        actions.append(kind, ['area', area, command, *map(str, args)], os.getcwd(), os.environ.get('MC_ITEM'), undo,
-                       home=cfg.home)
+    if writes:
+        record((data.get('undo') if isinstance(data, dict) else None) or actions.undo_hint([], kind))
     return validate(area, command, data)

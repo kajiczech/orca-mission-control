@@ -6,7 +6,7 @@ import shutil
 import sys
 import urllib.request
 
-from lib import areas, build, config, migrate, orca, panel, proc
+from lib import areas, build, config, orca, panel, proc
 
 TOOLS = {
     'git': 'install git (xcode-select --install)',
@@ -15,7 +15,6 @@ TOOLS = {
     'lsof': 'lsof ships with macOS; check your PATH',
 }
 WRAPPERS = ('linear-gql', 'sentry-api', 'mc-key', 'mc-build', 'mc-scan', 'mc-doctor', 'mc-ignore-check')
-REQUIRED_AREAS = ('tracker', 'approval', 'audit')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -56,26 +55,13 @@ def wrapper_checks(plugin=None):
 
 
 def config_checks(home=None):
-    """Problems of config.toml as checks: an old or newer format, does not load, no repo, a required area without a
-    handler, no owner login."""
-    try:
-        text = open(os.path.join(os.path.realpath(home or config.HOME), 'config.toml'), encoding='utf-8').read()
-        old = migrate.problem(text)
-    except (OSError, migrate.MigrateError):
-        old = None
-    if old:
-        return [Check('config:version', False, *old)]
+    """A config.toml that loads has its repos and required areas (config.parse). Only the login is optional there."""
     try:
         cfg = config.load(home)
     except config.ConfigError as error:
         return [Check('config', False, str(error), 'run the mission-control-setup skill, or fix config.toml')]
-    out = [Check('config:repos', bool(cfg.repos), 'no [[repos]] in config.toml', 'run setup and name at least one repo')]
-    for area in REQUIRED_AREAS:
-        out.append(Check(f'config:area:{area}', bool(cfg.area(area)), f'no handler for the required area {area}',
-                         f'set [areas.{area}] skill (reference/areas.md)'))
-    out.append(Check('config:owner', bool(cfg.owner.get('github_login')), 'no [owner] github_login',
-                     'set [owner] github_login (scripts then need no gh call to find it)'))
-    return out
+    return [Check('config', True), Check('config:owner', bool(cfg.owner.get('github_login')), 'no [owner] github_login',
+                                         'set [owner] github_login (scripts then need no gh call to find it)')]
 
 
 def _handlers(cfg):

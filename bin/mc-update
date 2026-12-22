@@ -1,34 +1,74 @@
 #!/usr/bin/env python3
-"""Publish a direct conversation's outcome to one board row, without waiting for a dispatcher turn."""
+"""Write what happened to one item: its board row, its log, its gates and its asks, in one call.
+
+  bin/mc-update <project> <item>          print the phase and the open asks with their ids
+  bin/mc-update <project> <item> --waiting "..." --event "..." [--phase STEP] [--resolve ASK_ID ...]
+      [--ask "..." [--link URL] [--independent]] [--gate STEP=PASS|FAIL|SKIP|TODO [--head SHA] [--report FILE] [--note "..."]]
+"""
 import argparse
 import os
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import config, needs, phases, projects
+from lib import config, needs, phases, projects  # noqa: E402
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('project')
     parser.add_argument('item')
     parser.add_argument('--phase', help='current workflow step, optionally with a side state')
-    parser.add_argument('--waiting')
-    parser.add_argument('--event')
-    parser.add_argument('--resolve', action='append', default=[], metavar='ASK_ID')
-    args = parser.parse_args()
+    parser.add_argument('--waiting', help='who or what the item waits for now')
+    parser.add_argument('--event', help='what happened')
+    parser.add_argument('--resolve', action='append', default=[], metavar='ASK_ID', help='an ask that this answers')
+    parser.add_argument('--ask', help='a new question for the owner: the action first, with the recommended option')
+    parser.add_argument('--link', help='the page the owner opens for the ask')
+    parser.add_argument('--independent', action='store_true', help='the ask can outlive the current step')
+    parser.add_argument('--gate', metavar='STEP=VERDICT', help='a gate result')
+    parser.add_argument('--head', help='the commit that the gate checked; required for REVIEW')
+    parser.add_argument('--report', help='the report of the gate, for example plans/x-review-1.md')
+    parser.add_argument('--note', help='the reason of a SKIP, or a few words')
+    return parser, parser.parse_args()
+
+
+def new_phase(parser, item, wanted):
+    """The phase to write, checked against the workflow."""
+    phase = wanted or item['Phase']
+    before, after = phases.parse(item['Phase']), phases.parse(phase)
+    if wanted and (not after['phase'] or phase != ' '.join(filter(None, (after['phase'], after['side'])))):
+        parser.error('Use a configured step and optional side state.')
+    if before['phase'] == 'DONE' or (before['side'] == 'PAUSED' and after['side'] != 'PAUSED'):
+        parser.error('The dispatcher must reopen a paused or completed item first.')
+    return phase
+
+
+def gate_row(parser, args, gates, now):
+    step, _, verdict = args.gate.partition('=')
+    if step != step.upper() or not step or verdict not in projects.VERDICTS:
+        parser.error(f"--gate is STEP={'|'.join(projects.VERDICTS)}")
+    if step == 'REVIEW' and not args.head:
+        parser.error('A REVIEW gate needs --head: autopilot ships only the commit that was reviewed.')
+    if verdict == 'SKIP' and not args.note:
+        parser.error('A SKIP needs its reason in --note.')
+    earlier = sum(g.get('item') == args.item and g.get('step') == step for g in gates)
+    row = {'time': now, 'item': args.item, 'step': step, 'round': earlier + 1, 'verdict': verdict, 'head': args.head,
+           'report': args.report, 'reason' if verdict == 'SKIP' else 'note': args.note}
+    return {key: value for key, value in row.items() if value is not None}
+
+
+def main():
+    parser, args = arguments()
     project = next((p for p in projects.active_projects() if p.id == args.project), None)
     matches = [it for it in project.board.items if it.get('Item') == args.item] if project else []
     if len(matches) != 1:
         parser.error('Expected one active project and one matching item.')
-    item = matches[0]
-    path = project.path('needs.jsonl')
-    rows = projects.read_jsonl(path)
+    item, asks_file = matches[0], project.path('needs.jsonl')
+    rows = projects.read_jsonl(asks_file)
     resolved = needs.resolved_ids(rows)
     asks = {e['id']: e['text'] for e in needs.ask_entries(project.id, rows)
             if e['item'] == args.item and e['id'] not in resolved}
-    if not (args.event or args.waiting or args.phase or args.resolve):
+    if not any(value for name, value in vars(args).items() if name not in ('project', 'item')):
         print('Current phase:', item['Phase'])
         for key, text in asks.items():
             print(key, text)
@@ -37,20 +77,27 @@ def main():
         parser.error('Updates require live mode, --event and --waiting.')
     if not set(args.resolve) <= asks.keys():
         parser.error('Unknown or already resolved ask for this item. Run without options to list IDs.')
-    phase = args.phase or item['Phase']
-    parsed = phases.parse(phase)
-    if args.phase and (not parsed['phase'] or phase != ' '.join(filter(None, (parsed['phase'], parsed['side'])))):
-        parser.error('Use a configured step and optional side state.')
-    before = phases.parse(item['Phase'])
-    if before['phase'] == 'DONE' or (before['side'] == 'PAUSED' and parsed['side'] != 'PAUSED'):
-        parser.error('The dispatcher must reopen a paused or completed item first.')
+    if (args.link or args.independent) and not args.ask:
+        parser.error('--link and --independent describe an --ask.')
+    if (args.head or args.report or args.note) and not args.gate:
+        parser.error('--head, --report and --note describe a --gate.')
+    phase = new_phase(parser, item, args.phase)
     now = time.strftime('%Y-%m-%d %H:%M')
+    gate = gate_row(parser, args, project.gates(), now) if args.gate else None
+    # The row goes first: it is the only write that can be refused.
     changes = {'Phase': phase, 'Waiting for': args.waiting, 'Last event': f'{now} {args.event}'}
     if not projects.update_item(project.path('board.md'), args.item, changes, expected=item,
                                 event=f'{now} {args.item}: {args.event}'):
         parser.error('Board changed or malformed. Check the row and use single lines without pipes.')
+    if gate:
+        projects.append_jsonl(project.path('gates.jsonl'), gate)
     for key in dict.fromkeys(args.resolve):
-        projects.append_jsonl(path, {'time': now, 'resolved': key, 'action': 'respond', 'note': args.event})
+        projects.append_jsonl(asks_file, {'time': now, 'resolved': key, 'action': 'respond', 'note': args.event})
+    if args.ask:
+        row = {'time': now, 'item': args.item, 'ask': args.ask, 'link': args.link}
+        row |= {'independent': True} if args.independent else {'for_phase': phases.parse(phase)['phase']}
+        projects.append_jsonl(asks_file, row)
+        print(needs.ask_id(project.id, row))
 
 
 if __name__ == '__main__':

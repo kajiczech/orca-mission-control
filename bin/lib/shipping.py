@@ -1,14 +1,14 @@
 """Shipping decisions, pure functions, with the approval area's settings.
 
 Two separate decisions:
-  label: may the brain add the self-approve label? Only in approval mode BOT_THEN_LABEL, and never on a protected
+  label: may autopilot add the self-approve label? Only in approval mode BOT_THEN_LABEL, and never on a protected
          path, payments code or an approval-gate file.
-  queue: may the brain run `gh pr merge <n>`? Any PR (protected and gate files included) once it is APPROVED, by the
+  queue: may autopilot run `gh pr merge <n>`? Any PR (protected and gate files included) once it is APPROVED, by the
          label or by a person, CI is green, no thread is open and GitHub calls it mergeable."""
 import re
 import time
 
-from lib import areas, config, gh
+from lib import areas, config, gh, phases
 
 MONEY_PATH = re.compile(r'(^|/)[^/]*(payment|subscription|billing)[^/]*(/|$)', re.I)
 OWNER_HOLD = {'SIGNOFF_OWNER', 'BLOCKED_OWNER', 'BLOCKED_APPROVAL', 'FAILED', 'PAUSED'}
@@ -73,9 +73,9 @@ def review_passed_on(gate_rows, item, head):
 def ci_blocker(checks):
     if not checks:
         return 'no CI checks on the head yet'
-    failed = [c['name'] for c in checks if c['bucket'] == 'fail']
+    failed = [c['name'] for c in checks if c['bucket'] in ('fail', 'cancel')]
     if failed:
-        return f"CI failed: {', '.join(failed[:3])}"
+        return f"CI failed or was cancelled: {', '.join(failed[:3])}"
     pending = [c['name'] for c in checks if c['bucket'] == 'pending']
     if pending:
         return f'CI still running ({len(pending)} checks)'
@@ -92,13 +92,15 @@ def open_pr_blockers(facts):
         out.append(ci)
     if facts['unresolved_threads']:
         out.append(f"{facts['unresolved_threads']} unresolved review thread(s)")
+    elif facts.get('more_threads'):
+        out.append('more than 100 review threads: check by hand that all are resolved')
     return out
 
 
 def owner_try_blockers(item, gate_rows, human_default):
     """The owner's try gates label AND queue. With human_test_default 'always' it needs a PASS, or a SKIP the owner
     gave (its reason names the owner); otherwise only a started try that has not passed blocks."""
-    rows = [g for g in gate_rows if g.get('item') == item.get('Item') and g.get('step') in ('OWNER_TRY', 'HUMAN_TEST')]
+    rows = [g for g in gate_rows if g.get('item') == item.get('Item') and phases.canonical(g.get('step')) == 'OWNER_TRY']
     last = rows[-1] if rows else {}
     verdict = last.get('verdict')
     owner_skip = verdict == 'SKIP' and 'owner' in f"{last.get('reason', '')} {last.get('note', '')}".lower()

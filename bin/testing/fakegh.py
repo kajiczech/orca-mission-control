@@ -1,4 +1,4 @@
-"""A fake gh for scan tests: answers from a JSON map of argv (joined by spaces) to output; any other call fails."""
+"""A fake gh: it answers from a JSON map of argv (joined by spaces) to output; any other call fails."""
 import json
 import os
 import stat
@@ -25,7 +25,8 @@ def fake_gh(fixtures):
     """(folder with a gh, path of its answers file)."""
     folder = tempfile.mkdtemp()
     path = os.path.join(folder, 'gh')
-    open(path, 'w').write(FAKE_GH.format(python=sys.executable))
+    with open(path, 'w') as f:
+        f.write(FAKE_GH.format(python=sys.executable))
     os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
     data = os.path.join(folder, 'calls.json')
     with open(data, 'w') as f:

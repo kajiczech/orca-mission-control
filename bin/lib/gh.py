@@ -78,7 +78,7 @@ def pr_state(number, repo):
 SHIP_QUERY = (
     'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){'
     'state isDraft headRefOid reviewDecision mergeStateStatus isInMergeQueue labels(first:50){nodes{name}} '
-    'reviewThreads(first:100){nodes{isResolved}}}}}'
+    'reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}}}}'
 )
 
 
@@ -92,9 +92,17 @@ def ship_facts(number, repo):
         'review_decision': pr['reviewDecision'], 'merge_state': pr['mergeStateStatus'],
         'in_queue': pr['isInMergeQueue'], 'labels': [label['name'] for label in pr['labels']['nodes']],
         'unresolved_threads': sum(not t['isResolved'] for t in pr['reviewThreads']['nodes']),
+        'more_threads': pr['reviewThreads']['pageInfo']['hasNextPage'],
         'checks': [{'name': c['name'], 'bucket': c['bucket']} for c in checks or []],
         'files': pr_files(number, repo) if pr['state'] == 'OPEN' else [],
     }
+
+
+def merge_method(repo, base):
+    """The method flag that `gh pr merge` needs without a terminal, or None when a merge queue decides it."""
+    found = graphql('query($o:String!,$r:String!,$b:String!){repository(owner:$o,name:$r){'
+                    'mergeQueue(branch:$b){id} viewerDefaultMergeMethod}}', **_owner_name(repo), b=base)['repository']
+    return None if found['mergeQueue'] else f"--{found['viewerDefaultMergeMethod'].lower()}"
 
 
 def pr_files(number, repo):
@@ -102,6 +110,16 @@ def pr_files(number, repo):
 
 
 _GATE_FILES = {}
+
+
+def _path_list(source, answer):
+    try:
+        value = json.loads(base64.b64decode(answer['content']))
+    except (KeyError, TypeError, ValueError) as error:
+        raise GhError(f'{source}: not a JSON file: {error}') from error
+    if not isinstance(value, list) or not all(isinstance(path, str) for path in value):
+        raise GhError(f'{source}: not a JSON list of paths')
+    return value
 
 
 def gate_files(repo, settings):
@@ -112,7 +130,7 @@ def gate_files(repo, settings):
     if source:
         at, value = _GATE_FILES.get((repo, source), (0.0, None))
         if value is None or time.time() - at > 600:
-            value = json.loads(base64.b64decode(api(repo_path(f'contents/{source}', repo))['content']))
+            value = _path_list(source, api(repo_path(f'contents/{source}', repo)))
             _GATE_FILES[(repo, source)] = (time.time(), value)
         found += value
     return found

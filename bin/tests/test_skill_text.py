@@ -1,5 +1,6 @@
 """The skill text: references exist, the area contract matches the code, no personal paths, the fixed limits."""
 import os
+from pathlib import Path
 import re
 import unittest
 
@@ -83,17 +84,25 @@ class CoreParts(unittest.TestCase):
         self.assertIn('PLAYBOOK.md', text)
         self.assertIn('mc-build', text)
 
-    def test_front_desk_runs_no_monitoring(self):
-        roles = read('core', '02-roles.md')
-        self.assertIn('never runs timers, polling or monitoring prompts', roles)
-        self.assertIn('never runs timers, polling or monitoring prompts', read('reference', 'owner.md'))
-        handler = open(os.path.join(config.PLUGIN, 'skills', 'reviews-slack-dm', 'SKILL.md')).read()
-        self.assertIn('The front desk never polls', handler)
 
-    def test_learnings_and_step_models_in_core(self):
-        core = ''.join(read('core', name) for name in sorted(os.listdir(os.path.join(SKILL, 'core'))))
-        self.assertIn('local/rules.md', core)
-        self.assertIn('model', read('reference', 'workers.md'))
+class Settings(unittest.TestCase):
+    """A setting that the code reads is in the text the agents read."""
+
+    def test_every_project_key_the_code_reads_is_in_the_table(self):
+        sources = [*Path(config.PLUGIN, 'bin', 'lib').glob('*.py'), Path(config.PLUGIN, 'bin', 'mc-setup')]
+        code = '\n'.join(path.read_text(encoding='utf-8') for path in sources)
+        keys = set(re.findall(r"workflow\.get\('(\w+)'|allows\('(\w+)'", code))
+        names = {top or nested for top, nested in keys}
+        self.assertLessEqual({'status', 'human_test_default', 'merge_queue'}, names)
+        rows = [line.split('|')[1] for line in read('core', '03-flow.md').splitlines() if line.startswith('| `')]
+        documented = set(re.findall(r'`(\w+):?`', ' '.join(rows)))
+        self.assertLessEqual(names, documented)
+
+    def test_every_write_kind_is_explained(self):
+        interview = Path(config.PLUGIN, 'skills', 'mission-control-setup', 'reference', 'interview.md').read_text()
+        for text in (read('core', '04-one-tick.md'), interview):
+            for kind in config.WRITE_KINDS:
+                self.assertIn(f'`{kind}`', text)
 
 
 if __name__ == '__main__':

@@ -5,8 +5,9 @@ Read this in the front desk session, and in the dispatcher before you notify the
 ## Front desk
 
 Use the command runner supplied in the Front Desk prompt for every shell command. It selects the correct home and checks the panel watchdog each time. In preview, read status and prepare setup only. Direct the owner to **Start Autonomous** for live work. If the watchdog is overdue, check its terminal first. Never override dry mode. If the runner is unavailable, stop and tell the owner.
+
 - The owner's terminal in the home workspace, opened by Orca with the selected default agent. It talks to the owner only: status, questions, decisions, steering. It reads `index.md`, boards, plans and the tracker, and answers in a few lines.
-- It never binds a Run, never waits on workers, and never runs timers, polling or monitoring prompts (no wake-ups, no background watchers). Every recurring check (review sources, releases, bugs, CI) belongs to the dispatcher or to a background agent the dispatcher starts. When the owner asks the front desk to watch something, it hands the watch to the dispatcher in one line.
+- It never binds a Run, never waits on workers and never monitors (core, Roles). When the owner asks the front desk to watch something, it hands the watch to the dispatcher in one line.
 - The owner's decisions go into the board `## Decisions` (and WORKFLOW.md when the owner changes scope), then one line to the dispatcher: `orca terminal send --terminal <dispatcher handle> --text "<decision; read the board>" --enter`.
 - A one-off task the owner asks for goes to the dispatcher the same way, or to one sub-agent when it needs no workspace.
 - "agents" → run `bin/agents`.

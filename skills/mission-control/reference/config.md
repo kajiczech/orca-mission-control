@@ -4,7 +4,7 @@ Read this when you need a key of `$MISSION_CONTROL_HOME/config.toml`. One line p
 
 | Key | Meaning |
 |---|---|
-| `version` | Format version of this file (1). `mc-doctor` reports an older or newer format; `mc-doctor --migrate` shows the change, asks, and keeps `config.toml.bak`. |
+| `version` | Format version of this file (1). Any other value is refused. |
 | `owner.github_login` | The owner's GitHub login. Without it, scripts ask `gh api user`. |
 | `owner.name`, `owner.timezone` | Shown in briefs and notifications. |
 | `home.dashboard_port` | Port of the local dashboard (default 8765). |
@@ -18,12 +18,12 @@ Read this when you need a key of `$MISSION_CONTROL_HOME/config.toml`. One line p
 | `steps[]` | The workflow, in order. Without it, the default steps (core, The flow). |
 | `steps[].name` | Upper-case step id. |
 | `steps[].driver` | `WORKER`, `OWNER` or `AUTOPILOT`. |
-| `steps[].on` | `false` removes the step (APPROVAL, QUEUE, SHIP_CHECK, DONE stay on). |
+| `steps[].on` | `false` takes the step out of the flow. APPROVAL, QUEUE, SHIP_CHECK and DONE must stay in the list, in this order. |
 | `steps[].spec` | A spec file in `local/steps/` that replaces the shipped `steps/<STEP>.md`. |
 | `steps[].agent` | Optional worker override (an enabled Orca agent ID). Otherwise inherit Orca Settings → Agents on each fresh launch. |
 | `steps[].model`, `steps[].effort` | Optional model and effort. Effort requires a model. Set an explicit agent whenever you pin a model. |
 | `steps[].budget_tokens`, `steps[].budget_minutes` | Over budget, autopilot stops the item and asks the owner. 0 = no budget. |
-| `writes.tracker`, `writes.push`, `writes.label`, `writes.merge`, `writes.approval`, `writes.release` | Write kinds that are on (all `false` by default). |
+| `writes.tracker`, `writes.push`, `writes.label`, `writes.merge`, `writes.approval`, `writes.release` | Write kinds that are on (core, Dry run and write kinds). A missing one is `false`; setup proposes all six. |
 | `models.dispatcher` | Optional `{ agent, model, effort }` for a new dispatcher. A model requires an agent. |
 | `machine.review_slots` | Number of port slots for team reviews. |
 | `machine.scan_services` | `false` hides this machine's dev servers and Docker stacks from the dashboard (the demo uses it). Default `true`. |

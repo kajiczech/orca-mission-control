@@ -1,13 +1,14 @@
 """One read of the boards and of Orca, shared by the dashboard, the watchdog, the autopilot and cleanup.
 
 A failed Orca read is recorded in `errors` under its source name; code that acts checks `failed(source)` and skips."""
-from lib import orca, phases, projects, workspaces
+from lib import config, orca, phases, projects, workspaces
 
 
 class Snapshot:
     def __init__(self, project_list=None):
         self.errors = {}
-        self.projects = project_list if project_list is not None else projects.active_projects()
+        listed = project_list if project_list is not None else projects.active_projects()
+        self.projects = [p for p in listed if self._has_repo(p)]
         self.rows = self._try('worktrees', lambda: workspaces.orca_rows(orca.worktrees()), [])
         self.workers = {p.id: self._workers(p) for p in self.projects}
         for project in self.projects:
@@ -22,6 +23,14 @@ class Snapshot:
             self.errors[source] = str(error)
             return fallback
 
+    def _has_repo(self, project):
+        """One project with a wrong `repo:` must not stop the work on the others."""
+        try:
+            return bool(project.repo)
+        except config.ConfigError as error:
+            self.errors[f'project:{project.id}'] = str(error)
+            return False
+
     def _workers(self, project):
         records = []
         for run in project.runs:
@@ -33,9 +42,6 @@ class Snapshot:
     def failed(self, *sources):
         """True when any named source failed; a prefix such as 'workers:' matches every run."""
         return any(key == s or (s.endswith(':') and key.startswith(s)) for key in self.errors for s in sources)
-
-    def project(self, project_id):
-        return next((p for p in self.projects if p.id == project_id), None)
 
     def branch(self, path):
         return workspaces.branch_of(path, self.rows)

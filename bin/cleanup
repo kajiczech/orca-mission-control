@@ -68,12 +68,18 @@ def size_gb(path):
 
 
 def remove(row, prs, known_to_orca, repo):
+    """The report takes minutes, so look again right before the removal."""
     path, branch = row['path'], row.get('branch')
     try:
+        verdict, why = machine.safe_verdict(path, prs.get(branch or ''), repo.base)
+        if verdict != 'SAFE':
+            return f'kept: {why}'
         if path in known_to_orca:
             if why := closing.agent_at_work(path) or closing.command_running(path):
                 return f'kept: {why}'
             orca.worktree_rm(path)
+        elif machine.agents_in(path):
+            return 'kept: an agent session runs in it'
         else:
             proc.check(['git', 'worktree', 'remove', '--force', '--force', path], cwd=repo.checkout, timeout=300)
     except proc.CommandFailed as error:
@@ -125,7 +131,7 @@ def main():
         print(f'{repo.id} ({repo.github}):')
         for state, mine, size, row, why in sorted(rows, key=lambda r: (r[0], -r[2])):
             action = ''
-            if state == 'SAFE' and mine and not apply_all and in_flight(row['path'], boards):
+            if state == 'SAFE' and in_flight(row['path'], boards):
                 why += ' (board row still in flight: kept)'
             elif state == 'SAFE' and (apply_all or (apply_owned and mine)):
                 action = ' -> ' + remove(row, prs, known, repo)

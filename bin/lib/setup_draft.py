@@ -1,6 +1,8 @@
 """The setup interview's answers, saved after each area in the git-ignored setup-draft.toml, so an interrupted setup
 resumes. finish() writes config.toml only when the whole config validates."""
+import json
 import os
+import re
 import tomllib
 
 from lib import atomic, config
@@ -16,7 +18,7 @@ def _value(v):
     if isinstance(v, (int, float)):
         return repr(v)
     if isinstance(v, str):
-        return '"' + v.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
+        return json.dumps(v, ensure_ascii=False).replace('\x7f', '\\u007f')  # a JSON string is a TOML basic string
     if isinstance(v, list):
         return '[' + ', '.join(_value(x) for x in v) + ']'
     if isinstance(v, dict):
@@ -25,7 +27,7 @@ def _value(v):
 
 
 def _key(k):
-    return k if k.replace('_', '').replace('-', '').isalnum() else _value(k)
+    return k if re.fullmatch(r'[A-Za-z0-9_-]+', k) else _value(k)
 
 
 def _table(prefix, data, out, array=False):
@@ -57,10 +59,6 @@ def resume(home):
         return {}
 
 
-def _write(target, text):
-    atomic.write(target, text)
-
-
 def save(home, area, answer):
     """Store one answer under its config key (dotted, for example `areas.tracker`), replacing an older answer."""
     draft = resume(home)
@@ -75,7 +73,7 @@ def save(home, area, answer):
     for part in parents:
         node = node.setdefault(part, {})
     node[last] = answer
-    _write(path(home), dumps(draft))
+    atomic.write(path(home), dumps(draft))
     return draft
 
 
@@ -84,6 +82,6 @@ def finish(home):
     draft = {'version': 1, **resume(home)}
     text = dumps(draft)
     config.parse(tomllib.loads(text), home)
-    _write(os.path.join(home, 'config.toml'), text)
+    atomic.write(os.path.join(home, 'config.toml'), text)
     os.remove(path(home))
     return os.path.join(home, 'config.toml')

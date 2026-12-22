@@ -28,6 +28,12 @@ class Rank(unittest.TestCase):
         self.assertEqual([r['id'] for r in weighted], ['A-1', 'A-2'])
         self.assertEqual(weighted[0]['why']['area'], 'money')
 
+    def test_patterns_ignore_upper_and_lower_case(self):
+        found = issue('A-1', 'checkout: Connection Refused', 10, 140)
+        weights = [{'weight': 3, 'name': 'money', 'pattern': 'Checkout'}]
+        _, why = bugs_lib.score(found, weights, infra_pattern='Connection refused')
+        self.assertEqual((why['area'], why['likely_infra']), ('money', True))
+
     def test_neutral_weights_rank_by_users_then_events(self):
         found = {'web': [issue('A-1', 'x', 5, 140), issue('A-2', 'y', 9, 140), issue('A-3', 'z', 9, 280)]}
         rows = bugs_lib.rank(found, {}, set())

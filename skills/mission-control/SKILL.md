@@ -1,6 +1,6 @@
 ---
 name: mission-control
-description: Mission Control runs a developer's flow of work with AI agents in Orca. It takes issues from a tracker, has agents design, build, test and ship each one in its own Orca workspace, watches CI, merges and releases, and brings the owner only the decisions, tests and approvals that need a human, on one local dashboard. Use when the owner says "mission control", "run the brain", "continue the project", "status", or the dispatcher starts a tick.
+description: Mission Control runs a developer's flow of work with AI agents in Orca. It takes issues from a tracker, has agents design, build, test and ship each one in its own Orca workspace, watches CI, merges and releases, and brings the owner only the decisions, tests and approvals that need a human, on one local dashboard. Use when the owner says "mission control", "run Mission Control", "continue the project", "status", or the dispatcher starts a tick.
 ---
 
 # Mission Control

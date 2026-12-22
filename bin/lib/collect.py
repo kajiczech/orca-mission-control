@@ -81,11 +81,8 @@ def add_files(project, item):
     gate_rows = project.gates()
     item['_gates'] = projects.gate_summary(gate_rows, name)
     item['_human'] = human_test(project.folder, name)
-    item['_round'] = sum(g.get('item') == name for g in gate_rows)
     if re.fullmatch(r'review-\d+', name):
         item['_review'] = review_details(project.folder, name, project.repo.github)
-        guide = f'{project.folder}/plans/{name}.md'
-        item['_round'] = int(os.path.getmtime(guide)) if os.path.isfile(guide) else 0
 
 
 def human_test(folder, item):
@@ -162,11 +159,11 @@ def changes_since_approval(number, head, repo, approval):
 
 # --- PRs and shipping ------------------------------------------------------------------------------------------
 
-_FINAL_PRS = {}  # Completed PRs in this collector. Only merged and released PRs survive restart.
+_FINAL_PRS = {}  # merged and released PRs: nothing about them changes any more
 
 
 def restore_released(board):
-    """Reuse completed deployments across panel restarts. Closed PRs can reopen."""
+    """Reuse completed deployments across panel restarts."""
     try:
         if os.path.getmtime(os.path.join(config.HOME, 'config.toml')) > board['at']:
             return  # the release rules may have changed
@@ -198,7 +195,7 @@ def project_prs(project, errors):
         if pr['state'] == 'MERGED':
             pr['release'] = gh.release_state(pr, shipping.release_settings(project.repo_id), project.repo.base)
         pr = {'number': number, **pr}
-        if pr['state'] == 'CLOSED' or (pr['state'] == 'MERGED' and pr['release']['state'] == 'released'):
+        if pr['state'] == 'MERGED' and pr['release']['state'] == 'released':
             _FINAL_PRS[key] = pr
         prs.append(pr)
     return prs
@@ -355,6 +352,17 @@ def services(snap, items, errors):
 
 # --- needs -----------------------------------------------------------------------------------------------------
 
+def bad_lines(project, name):
+    """How many lines of a gates or needs file no reader can use. Of the gates only the last day counts: the file is
+    append only, so an old wrong line cannot be repaired."""
+    rows, bad = projects.read_lines(project.path(name))
+    if name == 'gates.jsonl':
+        yesterday = time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() - 86400))
+        bad += sum((g.get('verdict') not in projects.VERDICTS or not g.get('step')) and str(g.get('time')) >= yesterday
+                   for g in rows)
+    return bad
+
+
 def needs_rows(project_ids):
     rows = []
     for pid in project_ids:
@@ -392,16 +400,16 @@ def revision(value):
 def build_needs(data, alerts):
     entries = []
     project_items = [(p['id'], it) for p in data['projects'] for it in p['items']]
+    since = phase_changes(project_items)
     for p in data['projects']:
         by_number = {pr['number']: pr for pr in p['prs']}
         for item in p['items']:
-            if (found := needs.phase_entry(p['id'], item)):
+            if (found := needs.phase_entry(p['id'], item, since.get((p['id'], item.get('Item'))))):
                 entries.append(found)
             for number in projects.pr_numbers(item):
                 if (found := needs.release_entry(p['id'], item.get('Item'), number, (by_number.get(number) or {}).get('release'))):
                     entries.append(found)
     rows = needs_rows([p['id'] for p in data['projects']])
-    since = phase_changes(project_items)
     by_project = {}
     for pid, row in rows:
         by_project.setdefault(pid, []).append(row)
@@ -533,7 +541,8 @@ def collect():
             'tracker': tracker_describe(project.repo_id, errors) if url else {},
             'issues': tracker_issues(project, errors),
             'workers': agents[project.id],
-            'prs': prs, 'items': project.board.items, 'log': project.board.log()})
+            'prs': prs, 'items': project.board.items, 'log': project.board.log(),
+            'bad_lines': {name: bad for name in ('gates.jsonl', 'needs.jsonl') if (bad := bad_lines(project, name))}})
     items = [(p['id'], it) for p in data['projects'] for it in p['items']]
     data['services'], data['docker'] = services(snap, items, errors)
     state = autopilot_state()

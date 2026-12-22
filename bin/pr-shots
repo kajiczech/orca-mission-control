@@ -9,6 +9,7 @@ and clears the box. The comment itself is posted with gh. File names `NN-<role>-
 """
 import base64
 import glob
+import json
 import os
 import re
 import sys
@@ -16,11 +17,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from lib import config, orca, proc  # noqa: E402
 
+CHUNK = 400_000  # one command line holds about 1 MB on macOS
 DROP = """(async()=>{
+ const data=window.mcShot; delete window.mcShot;
  const t=document.querySelector('textarea#new_comment_field, textarea[name="comment[body]"]');
  if(!t) return 'ERROR no comment box (signed out?)';
- t.value=''; const bin=atob('%s'); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
- const dt=new DataTransfer(); dt.items.add(new File([u],'%s',{type:'%s'}));
+ t.value=''; const bin=atob(data); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+ const dt=new DataTransfer(); dt.items.add(new File([u],%s,{type:%s}));
  (t.closest('file-attachment')||t).dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
  for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,500)); if(/user-attachments\\/assets/.test(t.value)&&!/Uploading/.test(t.value)) break;}
  const v=t.value; t.value=''; t.dispatchEvent(new Event('input',{bubbles:true})); return v;})()"""
@@ -28,8 +31,15 @@ DROP = """(async()=>{
 
 def upload(page, path):
     kind = 'image/jpeg' if path.lower().endswith(('.jpg', '.jpeg')) else 'image/png'
-    js = DROP % (base64.b64encode(open(path, 'rb').read()).decode(), os.path.basename(path), kind)
-    result = orca.call('eval', '--page', page, '--expression', js, timeout=90)
+    with open(path, 'rb') as image:
+        data = base64.b64encode(image.read()).decode()
+
+    def run(js):
+        return orca.call('eval', '--page', page, '--expression', js, timeout=90)
+    run("window.mcShot=''; 0")
+    for start in range(0, len(data), CHUNK):
+        run(f"window.mcShot+='{data[start:start + CHUNK]}'; 0")
+    result = run(DROP % (json.dumps(os.path.basename(path)), json.dumps(kind)))
     found = re.search(r'https://github\.com/user-attachments/assets/[\w-]+', str(result.get('result', '')))
     if not found:
         sys.exit(f'upload failed for {path}: {result}')

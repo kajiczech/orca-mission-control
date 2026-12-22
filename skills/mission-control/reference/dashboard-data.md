@@ -8,11 +8,11 @@ Read this before you write a board row, a gate line, a needs ask, a guide file o
 
 ## projects/index.md
 
-The portfolio table (project, name, priority, status, one-line state), the global capacity and the dispatcher terminal handle. The one-line state is the dispatcher's summary of the project. No owner-action list here: Needs you comes from needs.jsonl and item state.
+The portfolio table (project, name, priority, status, one-line state) and the capacity (`Capacity: <n> writing workers.`). The one-line state is the dispatcher's summary of the project. No owner-action list here: Needs you comes from needs.jsonl and item state.
 
 ## Board: projects/<P>/board.md
 
-Runtime notes only. After a restart, rebuild it from the tracker, `orca worktree list`, `orca orchestration worker-list` and GitHub; never trust it over them. The header holds the tracker project link, the repo id and the Orca run.
+Runtime notes only. After a restart, rebuild it from the tracker, `orca worktree list`, `orca orchestration worker-list` and GitHub; never trust it over them. The header holds the tracker project link and the repo id. Settings that scripts read go into WORKFLOW.md (core, Projects), never here.
 
 Item table, one row per item. Keep the columns equal to this header: the dashboard reads the table.
 
@@ -25,7 +25,7 @@ Item table, one row per item. Keep the columns equal to this header: the dashboa
 
 ## gates.jsonl: projects/<P>/gates.jsonl
 
-One JSON line after every gate result. Append only: never edit or delete old lines.
+One JSON line after every gate result. Append only: never edit or delete old lines. Write it with `bin/mc-update --gate`, together with the row; the self-check reports lines that no script can read.
 
 `{"item": "<item>", "step": "<STEP>", "round": <n>, "verdict": "PASS|FAIL|SKIP|TODO", "time": "YYYY-MM-DD HH:MM", "report": "plans/<file>.md", "head": "<sha>"}`
 
@@ -40,15 +40,26 @@ One JSON line after every gate result. Append only: never edit or delete old lin
 
 The owner's Needs you list is built by autopilot from item state (sign-off, OWNER_TRY, READY reviews, BLOCKED states, failed deploys, watchdog escalations, budgets; deploy approvals are on the Releases tab) plus the asks in this file. The shim also writes one ask here when it refuses a write whose kind is off.
 
-One JSON line per ask, append only:
+One JSON line per ask, append only. Write it with `bin/mc-update --ask`, together with the row:
 
 `{"time": "YYYY-MM-DD HH:MM", "item": "<item>", "ask": "<the action first, with the recommended option>", "link": "<URL the owner opens>"}`
 
 - What may be an ask: core, Needs you (actions only).
-- For a step-specific ask include `"for_phase": "SIGNOFF"` (use the actual step). This keeps it visible even when the dashboard first observes that phase after the ask. Close it once answered. For a separate decision that can outlive the step, use `"independent": true` instead. It gets its own reply and stays open until explicitly closed.
+- `mc-update` ties an ask to the current step (`"for_phase"`): it closes when the item leaves the step. For a decision that can outlive the step add `--independent`. It gets its own reply and stays open until explicitly closed.
 - A dashboard reply closes the current request. A reply is not itself an approval. A new question needs a fresh ID. Never reuse an ID or invent a resolution ID.
-- Direct conversation in an item workspace counts too. When the home has no bin link, use `"$MC_PLUGIN/bin/mc-update"`. In that same turn, run `<home>/bin/mc-update <project> <item>` to list recorded asks and their IDs. Publish the outcome with `<home>/bin/mc-update <project> <item> --phase BUILDING --waiting "Item agent implementing the signed-off plan" --event "Owner signed off in the item chat" --resolve ask:ACTUAL_ID`. Substitute the actual facts and step. Omit --phase if unchanged. Omit --resolve for progress, or repeat it only for the specific asks answered. This updates the row and log together. Record gate evidence separately. A paused or done item requires the dispatcher to verify reopening first.
 - An ask whose state autopilot already derives (for example a failed deploy) is not written again. Never write a deploy approval ask: the owner releases from the Releases tab.
+
+### Direct replies
+
+A reply of the owner in an item's chat or terminal counts like a dashboard reply. Publish it in the same turn, row and log together (without a `bin` link in the home, use `"$MC_PLUGIN/bin/mc-update"`):
+
+1. `<home>/bin/mc-update <project> <item>` lists the open asks with their ids.
+2. `<home>/bin/mc-update <project> <item> --phase BUILDING --waiting "Item agent implementing the signed-off plan" --event "Owner signed off in the item chat" --resolve ask:ACTUAL_ID`
+
+- Write the real facts. Leave out `--phase` when the step did not change.
+- Use `--resolve` only for the asks that were answered, once per ask. Leave it out for progress.
+- Gate evidence goes to gates.jsonl separately.
+- A paused or done item: the dispatcher checks the reopening first.
 
 ## events.jsonl: projects/<P>/events.jsonl
 
@@ -62,4 +73,4 @@ Autopilot's output, one JSON line per action it took or problem it found (label 
 
 ## Screenshots
 
-Every manual test run, OWNER_TRY round or review QA pass writes a FULL set into a new folder `<home>/projects/<project>/screenshots/<item>/run-<YYYY-MM-DD-HHMM>/` (always this absolute path, never a relative `screenshots/`; time from `date`). The dashboard and `bin/pr-shots <pr> screenshots/<item>` show only the newest run; older runs stay for history. Never mix runs, and never edit an older run.
+Every manual test run, OWNER_TRY round or review QA pass writes a FULL set into a new folder `<home>/projects/<project>/screenshots/<item>/run-<YYYY-MM-DD-HHMM>/` (always this absolute path, never a relative `screenshots/`; time from `date`). The dashboard and `bin/pr-shots <pr> <home>/projects/<project>/screenshots/<item>` show only the newest run; older runs stay for history. Never mix runs, and never edit an older run.

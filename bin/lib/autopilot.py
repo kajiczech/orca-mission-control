@@ -28,16 +28,6 @@ class State:
         self.cap_on = data.get('cap_on', False)
         self.pending_tells = data.get('pending_tells', [])
 
-    def scope_marks(self, repos):
-        """Preserve existing single-repo installations without guessing across repositories."""
-        if len(repos) != 1:
-            return
-        repo = repos[0].github
-        for key in list(self.done):
-            action, _, rest = key.partition(':')
-            if action in ('label', 'merge', 'released', 'deploywait', 'deployfail') and rest.split(':')[0].isdigit():
-                self.done.setdefault(f'{action}:{repo}:{rest}', self.done.pop(key))
-
     def save(self):
         data = {'done': self.done, 'skips': self.skips, 'cap_on': self.cap_on, 'pending_tells': self.pending_tells,
                 'checked': time.strftime('%Y-%m-%d %H:%M')}
@@ -116,13 +106,6 @@ class Tick:
 
 # --- helpers ---------------------------------------------------------------------------------------------------
 
-def review_slot(item):
-    """The REVIEWS port slot of a board row: `slot N`, or a reserved port 92N0-92N9."""
-    cell = item.get('Ports', '')
-    found = re.search(r'slot\s*(\d)', cell, re.I) or re.search(r'\b92(\d)\d\b', cell)
-    return int(found.group(1)) if found else None
-
-
 def row_dispatch_ids(item):
     return set(re.findall(r'\bctx_[0-9a-f]+\b', item.get('Workers (dispatch ids)', '')))
 
@@ -171,9 +154,7 @@ def repair_phases(t):
             name, old = item.get('Item'), item.get('Phase')
             if not name or item['_phase']['unknown'] != old:
                 continue
-            if old == 'PARKED':
-                phase, reason = 'PAUSED', 'preserve the existing pause'
-            elif old == 'APPROVED' and project.id == 'REVIEWS':
+            if old == 'APPROVED' and project.id == 'REVIEWS':
                 numbers = projects.pr_numbers(item)
                 if len(numbers) != 1 or name != f'review-{numbers[0]}':
                     continue
@@ -191,7 +172,7 @@ def repair_phases(t):
                 t.event(project.id, name, 'repair_phases', change, reason)
 
 
-# --- duty 1: review approved -----------------------------------------------------------------------------------
+# --- duty: review approved -----------------------------------------------------------------------------------
 
 def review_approved(t):
     """REVIEWS: when the owner's latest review on the PR is APPROVED, stop its worker and stack; keep the files."""
@@ -224,19 +205,16 @@ def review_approved(t):
             servers_all, stacks = reads
             workers = [w for w in item_workers(t, project, item) if workspaces.running(w) or (w['retained'] and w['live'] == 'live')]
             servers = machine.servers_in(item['_path'], servers_all) if item['_path'] else []
-            slot = review_slot(item)
-            stack = f'review{slot}' if slot is not None else None
-            if stack not in stacks_to_stop(stacks, item['_path']):
-                stack = None
+            downs = stacks_to_stop(stacks, item['_path'])
             planned = ([f"stop worker {w['id']}" for w in workers] + [f"stop server pid {s['pid']}" for s in servers]
-                       + ([f'docker compose -p {stack} down'] if stack else []))
+                       + [f'docker compose -p {down} down' for down in downs])
             if not t.apply:
                 t.plan(project.id, name, duty, '; '.join(planned) or 'nothing runs; mark done')
                 continue
             results = [stop_worker(w) for w in workers] + stop_servers(servers)
-            if stack:
-                machine.compose_down(stack)
-                results.append(f'{stack} down')
+            for down in downs:
+                machine.compose_down(down)
+                results.append(f'{down} down')
             t.mark(key)
             t.event(project.id, name, duty, 'stop worker and stack', '; '.join(results) or 'nothing was running')
             if results:
@@ -415,11 +393,11 @@ def blank(term):
     return sum(bool(line.strip()) for line in orca.read_screen(term['handle'])) <= 1
 
 
-# --- duty 3: self-approve --------------------------------------------------------------------------------------
+# --- duty: self-approve --------------------------------------------------------------------------------------
 
 def label_and_queue(t):
     """(a) add the self-approve label (approval settings) when allowed and every label check holds;
-    (b) queue with `gh pr merge` any PR that is approved (label, human or DevOps), green, threads resolved, mergeable."""
+    (b) queue with `gh pr merge` any PR that is approved (by the label or a person), green, threads resolved, mergeable."""
     duty = 'label_and_queue'
     for project, item in t.items():
         with t.attempt('label_and_queue', project, item):
@@ -453,8 +431,9 @@ def ship(t, project, name, number, action, facts, label):
         if action == 'label':
             proc.check(['gh', 'pr', 'edit', str(number), '--repo', project.repo.github, '--add-label', label], timeout=120)
         else:
+            method = gh.merge_method(project.repo.github, project.repo.base)
             proc.check(['gh', 'pr', 'merge', str(number), '--repo', project.repo.github,
-                        '--match-head-commit', facts['head']], timeout=120)
+                        '--match-head-commit', facts['head'], *filter(None, [method])], timeout=120)
     except proc.CommandFailed as error:
         t.skip(project.id, name, duty, key, f'{action} failed: {str(error)[:160]}')
         return
@@ -464,7 +443,7 @@ def ship(t, project, name, number, action, facts, label):
                                       if action == 'label' else 'queued with gh pr merge (approved, CI green, mergeable)'))
 
 
-# --- duty 4: release tracking ----------------------------------------------------------------------------------
+# --- duty: release tracking ----------------------------------------------------------------------------------
 
 def release(t):
     """Merged PRs: a deploy waiting for approval or failed goes to Needs you; a full release is told once."""
@@ -506,7 +485,7 @@ def report_release(t, project, name, number, found):
         t.tell(f"{name}: the deploy of #{number} FAILED: {found['url']}")
 
 
-# --- duty 5: step budgets ------------------------------------------------------------------------------------
+# --- duty: step budgets ------------------------------------------------------------------------------------
 
 def budget(t):
     """An item over the token or time budget of its current step stops: side state BLOCKED_OWNER and one ask."""
@@ -520,13 +499,16 @@ def budget(t):
             found = cost.item(project.id, item, step)
             if not found or not found['over']:
                 continue
-            name, key = item.get('Item'), f"budget:{project.id}/{item.get('Item')}/{step.name}"
+            name, key = item.get('Item'), f"budget:{project.id}/{item.get('Item')}/{step.name}/{step.budget_tokens}/{step.budget_minutes}"
             if t.is_done(key):
                 continue
             if not t.apply:
                 t.plan(project.id, name, duty, f"block: over budget ({found['over']})")
                 continue
-            projects.set_phase(project.path('board.md'), name, f"{step.name} BLOCKED_OWNER (over budget: {found['over']})")
+            blocked = f"{step.name} BLOCKED_OWNER (over budget: {found['over']})"
+            if not projects.set_phase(project.path('board.md'), name, blocked, expected=item):
+                t.skip(project.id, name, duty, key, 'the board row changed: look again on the next tick')
+                continue
             projects.append_jsonl(project.path('needs.jsonl'), {
                 'time': time.strftime('%Y-%m-%d %H:%M'), 'item': name, 'id': key,
                 'ask': f"Over budget ({found['over']}). Raise the budget in config.toml, or tell the agent to stop or go on."})
@@ -534,7 +516,7 @@ def budget(t):
             t.event(project.id, name, duty, 'blocked', found['over'])
 
 
-# --- duty 6: usage cap -----------------------------------------------------------------------------------------
+# --- duty: usage cap -----------------------------------------------------------------------------------------
 
 def usage_cap(t):
     duty = 'usage_cap'
@@ -545,7 +527,7 @@ def usage_cap(t):
         return
     percent = (found or {}).get('five_hour')
     if percent is None:
-        t.lines.append(f'[{duty}] skip: no "5h N%" status line on the dispatcher screen')
+        t.note(None, None, duty, 'no "5h N%" status line on the dispatcher screen')
         return
     cap = usage.cap_state(percent, t.state.cap_on)
     if cap == t.state.cap_on:
@@ -586,7 +568,6 @@ def tick(apply=False, only=None):
     if apply:
         build.ensure()  # A broken policy must fail before any duty can act.
     state = State()
-    state.scope_marks(config.load().repos)
     t = Tick(apply, state, snapshot.Snapshot())
     for source, error in t.snap.errors.items():
         t.lines.append(f'read failed: {source}: {error[:120]}')

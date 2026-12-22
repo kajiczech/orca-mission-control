@@ -4,7 +4,7 @@ The steps and their order come from `config.toml` `[[steps]]`; the playbook list
 
 `DESIGN → PLAN_REVIEW → SIGNOFF → BUILDING → OWNER_TRY → AUDIT → REVIEW → MANUAL_TEST → PUSHED → SHEPHERD → APPROVAL → QUEUE → SHIP_CHECK → DONE`
 
-- Each step has a driver: WORKER (an agent does it), OWNER (the owner does it), or AUTOPILOT (code does it). A step that is off is not in the flow. APPROVAL, QUEUE, SHIP_CHECK and DONE are always on.
+- Each step has a driver: WORKER (an agent works on it; the watchdog reports an item that has none), OWNER (it waits for the owner), or AUTOPILOT (no worker is dispatched: code, the dispatcher or the item agent moves it on). A step that is off is not in the flow.
 - Who drives: you run the design steps (bugs start at TRIAGE, reference/bugs.md). The item agent runs BUILDING to merge. Autopilot labels, queues, frees resources and tracks the release. You start SHIP_CHECK after autopilot reports the release.
 - Tracker status (through the tracker handler): `IN_PROGRESS` from the first step to MANUAL_TEST, `IN_REVIEW` from PUSHED to SHIP_CHECK, `DONE` after SHIP_CHECK passes. A status write needs `[writes] tracker = true`.
 - Side states, written after the step name on the board: `SIGNOFF_OWNER` (the owner signs off the plan), `BLOCKED_OWNER` (waits for the owner), `BLOCKED_APPROVAL` (waits for a required approval that is not ours to give), `FAILED` (with the reason), `QUEUED`, `PAUSED`, and `READY` (a team review is ready).
@@ -16,7 +16,25 @@ The steps and their order come from `config.toml` `[[steps]]`; the playbook list
 
 ## Projects
 
-Each project is a folder `projects/<P>/` with `WORKFLOW.md` (front matter: `name`, `repo` (a repo id of config.toml), `tracker_project`, `status`, `priority`, `max_active_items`, `pull_from_backlog`, `human_test_default`; the body holds the project rules) and `board.md`. `projects/index.md` lists them.
+Each project is a folder `projects/<P>/` with `WORKFLOW.md` and `board.md`. `projects/index.md` lists the projects and holds the capacity: the number of writing workers across all projects (`Capacity: 3 writing workers.` in a new home).
+
+The body of `WORKFLOW.md` holds the project rules. Its front matter:
+
+| Key | Meaning | When missing |
+|---|---|---|
+| `name` | Name on the dashboard | the folder name |
+| `repo` | A repo id of config.toml | the only repo; required with more than one |
+| `tracker_project` | The project in the tracker (the tracker handler says what to write) | no issues are read; the self-check reports it |
+| `status` | `ACTIVE`, `IDLE` or `DONE` (below) | the loop skips the project |
+| `priority` | 1 is first | after the projects that have one |
+| `orca_run` | The orchestration run id `run_...` (reference/workers.md, Setup) | scripts see no workers of the project |
+| `max_active_items` | Most items in work at the same time | only the capacity limits it |
+| `pull_from_backlog` | `true`: take `BACKLOG` issues when no `TODO` issue is left | `false` |
+| `human_test_default` | `always`: every item needs the owner's try before the merge. `changes`: only an item with a visible or behaviour change gets one | `changes` |
+| `allow:` `merge_queue` | `true`: autopilot may merge or queue the approved PRs of this project | `false` |
+| `allow:` `self_approve_label` | `true`: autopilot may add the self-approve label. Without it, a `## Decisions` line that names the PR and the label allows that one PR | `false` |
+
+Change an `allow` key only when the owner says so. They come on top of `[writes]`: both must be on.
 
 - `ACTIVE`: has open items; the loop runs it.
 - `IDLE`: no open item now, but its goal is not met. The loop skips it.

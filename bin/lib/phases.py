@@ -44,10 +44,6 @@ def __getattr__(name):
         return current().order
     if name == 'WORKER_PHASES':
         return current().worker
-    if name == 'OWNER_PHASES':
-        return current().owner
-    if name == 'ALIASES':
-        return current().aliases
     raise AttributeError(name)
 
 

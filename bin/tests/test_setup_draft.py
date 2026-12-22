@@ -11,6 +11,10 @@ REPO = {'id': 'shop', 'github': 'acme/shop', 'checkout': '~/src/shop', 'base': '
 
 
 class Draft(unittest.TestCase):
+    def test_every_string_and_key_survives(self):
+        data = {'a': 'tab\t "quote" \\ line\n\x7f\x01 é 🎮', 'é key': {'x.y': 'z'}, 'plain-key_1': [True, 2]}
+        self.assertEqual(tomllib.loads(setup_draft.dumps(data)), data)
+
     def test_partial_draft_resumes(self):
         home = tempfile.mkdtemp()
         setup_draft.save(home, 'repos', [REPO])

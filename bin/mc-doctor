@@ -2,18 +2,15 @@
 """Check that Mission Control can run here; one fix line per problem.
 Usage: bin/mc-doctor              every check (rebuilds a stale playbook)
        bin/mc-doctor --config     only the config.toml checks
-       bin/mc-doctor --permissions  print the Claude Code allow rules for the wrappers and adapters in use (writes nothing)
-       bin/mc-doctor --migrate [--yes]  bring an older config.toml to the current format (shows the diff, asks first)"""
+       bin/mc-doctor --permissions  print the Claude Code allow rules for the wrappers and adapters in use (writes nothing)"""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import config, doctor, migrate  # noqa: E402
+from lib import doctor  # noqa: E402
 
 
 def main():
-    if '--migrate' in sys.argv:
-        sys.exit(migrate.run(config.HOME, yes='--yes' in sys.argv, out=sys.stdout.write))
     if '--permissions' in sys.argv:
         print('Add these to the "allow" list of your Claude Code settings if you want no prompts for them:')
         for rule in doctor.permissions():

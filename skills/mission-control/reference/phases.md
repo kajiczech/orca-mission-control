@@ -15,7 +15,7 @@ Examples of departures: a one-line config fix needs no audit; a UI-only change g
 
 ## DESIGN
 
-One worker (plan writer, retained) in the item's workspace runs the `superpowers:brainstorming` skill on the issues, then `superpowers:writing-plans` on its own design, in the same session (or the plain-words steps when these skills are not installed).
+One worker (plan writer, retained) in the item's workspace writes the design doc from the issues, then the plan from its own design, in the same session. It may use planning skills that its agent has.
 
 Tell it:
 - The owner may look in or type in that terminal, but does not wait there. Every question it would ask the user goes to the dispatcher with `ask`. It answers from the code, the board and sensible defaults, and logs each default.

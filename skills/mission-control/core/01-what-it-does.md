@@ -1,15 +1,6 @@
 # Mission Control
 
-## What it does
-
-Mission Control lets one developer run many pieces of work at the same time with AI agents, and stay in charge of the decisions only.
-
-- **Takes in work** from the tracker (the tracker handler), and, when those areas are on, from production errors (the bugs handler) and from teammates' review requests (the team_reviews handler).
-- **Gets each item done** in its own Orca workspace: agents design and plan it, build it test-first, audit and review the code, and test it by hand in a browser or simulator, with screenshots.
-- **Ships it**: opens one pull request, fixes CI and review findings, gets the approval the approval handler asks for, queues it, and checks the release.
-- **Asks the owner only when a human is needed**: a product decision, a plan sign-off, a look-and-feel test, a production approval. Everything else it decides itself and logs.
-- **Shows everything on one local dashboard**: what needs the owner, every item's progress step by step, agents, pull requests, screenshots, the action log, cost per item, services and ports.
-- **Keeps itself running**: a watchdog nudges it when it misses an event, an autopilot script does the mechanical steps (labels, queue, cleanup, release tracking, budgets, the usage cap), and it pauses at the usage limit.
+Mission Control lets one developer run many pieces of work at the same time with AI agents. It takes issues from the tracker, gets each one designed, built, tested and shipped in its own Orca workspace, and brings the owner only the decisions, tests and approvals that need a human. Everything else it decides itself and logs.
 
 ## Where things are
 

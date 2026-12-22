@@ -109,10 +109,17 @@ class Loading(unittest.TestCase):
         self.assertTrue(cfg.writes['label'])
         self.assertFalse(cfg.writes['merge'])
 
+    def test_a_value_of_the_wrong_type_is_named(self):
+        steps = ''.join(f'[[steps]]\nname = "{name}"\n' for name in ('BUILDING', *config.REQUIRED_STEPS))
+        for line, message in (('on = "false"', 'on must be true or false'), ('budget_tokens = "100"', 'budget_tokens must be'),
+                              ('budget_minutes = -1', 'budget_minutes must be'), ('spec = 1', 'spec must be')):
+            with self.assertRaisesRegex(config.ConfigError, message):
+                self.load(MINIMAL + '\n' + steps.replace('"BUILDING"\n', f'"BUILDING"\n{line}\n'))
+        for port in ('"8765"', 'true', '0', '70000'):
+            with self.assertRaisesRegex(config.ConfigError, 'dashboard_port'):
+                self.load(MINIMAL + f'\n[home]\ndashboard_port = {port}\n')
+
     def test_unknown_top_level_key_rejected(self):
-        for key in ('extra_hard_limits', 'commands', 'skills', 'secrets'):
-            with self.assertRaisesRegex(config.ConfigError, 'moved to local/'):
-                self.load(f'{key} = 1\n' + MINIMAL)
         with self.assertRaisesRegex(config.ConfigError, 'unknown key: colour'):
             self.load('colour = 1\n' + MINIMAL)
 

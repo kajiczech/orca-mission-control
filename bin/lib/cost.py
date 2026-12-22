@@ -25,9 +25,10 @@ def _epoch(stamp):
 
 
 def tokens(workspace, since=None, user_home=None):
-    """Tokens of every session in the workspace, only turns at or after `since` (epoch seconds) when given."""
-    total = 0
-    for path in glob.glob(os.path.join(session_dir(workspace, user_home), '*.jsonl')):
+    """Tokens of every session and sub-agent in the workspace, only turns at or after `since` (epoch seconds) when given.
+    One reply takes several lines, each with its usage so far: only the last line of a message counts."""
+    by_message = {}
+    for path in glob.glob(os.path.join(session_dir(workspace, user_home), '**', '*.jsonl'), recursive=True):
         try:
             lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
         except OSError:
@@ -44,8 +45,9 @@ def tokens(workspace, since=None, user_home=None):
                 continue
             if since is not None and (_epoch(row.get('timestamp')) or 0) < since:
                 continue
-            total += sum(int(usage.get(k) or 0) for k in COUNTED)
-    return total
+            message = row['message'].get('id') or (path, len(by_message))
+            by_message[message] = sum(int(usage.get(k) or 0) for k in COUNTED)
+    return sum(by_message.values())
 
 
 def step_since(project_id, item_name, path=None):

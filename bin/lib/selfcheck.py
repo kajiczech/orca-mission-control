@@ -76,6 +76,10 @@ def project_findings(project):
     pid, out = project['id'], {}
     if not project.get('tracker_project'):
         out[f'no-tracker-project:{pid}'] = f"{pid} has no tracker_project in its WORKFLOW.md: add the tracker's project reference"
+    for name, count in (project.get('bad_lines') or {}).items():
+        out[f'bad-lines:{pid}:{name}:{count}'] = (
+            f'{count} line(s) of {pid}/{name} have no known shape, so the dashboard and autopilot ignore them. Write such lines '
+            'only with bin/mc-update; add a correct line for a result that still matters')
     if project.get('issues') is None or not all(map(is_done, project['items'])):
         return out
     unended = [i for i in project['issues'] if i['state'] not in ENDED]

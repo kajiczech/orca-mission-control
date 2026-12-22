@@ -13,7 +13,7 @@ description: Rank unresolved Sentry issues by impact with configured weights; fi
 
 Settings (`[areas.bugs.settings]`):
 - `org`, `projects` (Sentry project slugs), `environment` (default `production`).
-- `weights`: a list of `{ name, pattern, weight }`; the first pattern that matches the title or culprit sets the area weight. No weights = every area counts 1.
+- `weights`: a list of `{ name, pattern, weight }`; the first pattern that matches the title or culprit sets the area weight (upper and lower case are the same). No weights = every area counts 1.
 - `infra_pattern`: a regular expression for errors that are likely infrastructure.
 - `bugs_project`: the project id on the boards that holds bug items.
 - `state_file`: for example `projects/BUGS/sentry.json`.

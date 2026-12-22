@@ -37,6 +37,18 @@ class Cost(unittest.TestCase):
         self.assertEqual(cost.tokens('/ws/shop-1', since, user_home=user), 175)
 
 
+    def test_one_reply_over_several_lines_counts_once_and_sub_agents_count(self):
+        user = tempfile.mkdtemp()
+        nested = os.path.join(cost.session_dir('/ws/shop-1', user), 's1', 'subagents')
+        os.makedirs(nested)
+        for folder, name in ((os.path.dirname(os.path.dirname(nested)), 's1'), (nested, 'agent-1')):
+            with open(os.path.join(folder, f'{name}.jsonl'), 'w') as f:
+                for output in (1, 25):
+                    f.write(json.dumps({'timestamp': '2026-12-17T09:00:00Z', 'message': {
+                        'id': f'msg_{name}', 'usage': {**USAGE, 'output_tokens': output}}}) + '\n')
+        self.assertEqual(cost.tokens('/ws/shop-1', user_home=user), 2 * 175)
+
+
 class Budget(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
@@ -79,6 +91,10 @@ class Budget(unittest.TestCase):
         self.assertTrue(phase.startswith('BUILDING BLOCKED_OWNER'))
         self.assertEqual(len(asks), 1)
         self.assertIn('budget 60', asks[0]['ask'])
+
+    def test_a_row_that_changed_meanwhile_gets_no_ask(self):
+        with mock.patch.object(projects, 'set_phase', return_value=False):
+            self.assertEqual(self.run_duty([config.Step('BUILDING', 'WORKER', budget_tokens=100)]), ('BUILDING', []))
 
     def test_zero_budget_never_blocks(self):
         phase, asks = self.run_duty([config.Step('BUILDING', 'WORKER')])

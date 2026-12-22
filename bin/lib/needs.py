@@ -2,9 +2,12 @@
 
 Every entry has a stable id. An independent decision stays separate from the item’s phase request."""
 import hashlib
+import time
 
 from lib import phases
 
+GATE_OF = {'SIGNOFF_OWNER': 'SIGNOFF'}  # a side state whose question a gate line answers
+ASK_BEFORE_ROW_S = 10 * 60
 KIND_ORDER = ['phase', 'deploy_failed', 'ask', 'watchdog']
 
 
@@ -17,13 +20,17 @@ def entry(kind, entry_id, text, project=None, item=None, **extra):
             'link': None, 'test': False, 'extra': [], **extra}
 
 
-def phase_entry(project_id, item):
-    """An entry when the item's phase needs the owner. `_round` changes when the item comes back to the owner."""
+def phase_entry(project_id, item, since=None):
+    """An entry when the item's phase needs the owner. since: when the item entered the phase ('YYYY-MM-DD HH:MM').
+    It is part of the id, so an answered request returns only when the item comes back to the phase."""
     parsed = item['_phase']
     if not phases.needs_owner(parsed):
         return None
     state = parsed['side'] or parsed['phase']
-    entry_id = f"phase:{project_id}:{item.get('Item')}:{state}:{item.get('_round', 0)}"
+    gate = (item.get('_gates') or {}).get(GATE_OF.get(state, state)) or {}
+    if since and gate.get('last') == 'PASS' and (gate.get('time') or '') >= since:
+        return None  # the owner passed it; the row is behind
+    entry_id = f"phase:{project_id}:{item.get('Item')}:{state}:{since or 0}"
     return entry('phase', entry_id, item.get('Waiting for') or state.replace('_', ' ').lower(),
                  project_id, item.get('Item'), phase=state, test=state in ('OWNER_TRY', 'READY'))
 
@@ -39,9 +46,21 @@ def release_entry(project_id, item_name, number, release):
     return found
 
 
+def _epoch(stamp):
+    try:
+        return time.mktime(time.strptime(stamp, '%Y-%m-%d %H:%M'))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def ask_id(project_id, row):
+    return row.get('id') or 'ask:' + short_hash(f"{project_id}|{row.get('time')}|{row.get('item')}|{row['ask']}")
+
+
 def ask_entries(project_id, rows, phase_since=None, current_steps=None):
     """Explicit asks the dispatcher appended to needs.jsonl: {time, item, ask, link[, id]}.
-    Only legacy asks rely on the observed phase-change time. New ones can name a step or stay independent."""
+    An ask that names no step is taken as answered when the item changes phase later. The dispatcher writes the ask first
+    and the row right after, so a change within minutes belongs to the ask."""
     out = []
     for row in rows:
         if 'resolved' in row or not row.get('ask'):
@@ -52,10 +71,9 @@ def ask_entries(project_id, rows, phase_since=None, current_steps=None):
         if row.get('for_phase') and current_steps is not None:
             if row['for_phase'] != current_steps.get(item):
                 continue
-        elif not independent and since and (row.get('time') or '') < since:
+        elif not independent and since and _epoch(row.get('time')) + ASK_BEFORE_ROW_S < _epoch(since):
             continue
-        entry_id = row.get('id') or 'ask:' + short_hash(f"{project_id}|{row.get('time')}|{row.get('item')}|{row['ask']}")
-        found = entry('ask', entry_id, row['ask'], project_id, row.get('item') or None, since=row.get('time'))
+        found = entry('ask', ask_id(project_id, row), row['ask'], project_id, row.get('item') or None, since=row.get('time'))
         found['link'] = row.get('link')
         if independent:
             found['independent'] = True

@@ -15,7 +15,7 @@ Handlers are looked up first in `<home>/local/skills/<name>/`, then in the plugi
 | Area | What it decides | Status |
 |---|---|---|
 | `tracker` | where work comes from, issue status, issue keys and links | required, default `tracker-files` |
-| `approval` | who approves a PR, when the brain may label and queue it | required, default `approval-human` |
+| `approval` | who approves a PR, when autopilot may label and queue it | required, default `approval-human` |
 | `audit` | the quality gate before the push | required, default `audit-default` |
 | `releases` | what is live, what waits for release, how to release and roll back | optional |
 | `bugs` | where production bugs come from and how to rank them | optional |
@@ -37,7 +37,7 @@ The adapter prints one JSON value on stdout and exits 0. The shim is first on th
 | Area | Command | Kind | Output |
 |---|---|---|---|
 | `tracker` | `describe` | READ | `{key_pattern, issue_url}`: a regular expression for issue keys, and a URL with `{key}` |
-| `tracker` | `issues` | READ | `[{key, title, state, url}]` for the project given as argument; `state` is one of TODO, IN_PROGRESS, IN_REVIEW, DONE, CANCELED |
+| `tracker` | `issues` | READ | `[{key, title, state, url}]` for the project given as argument; `state` is one of BACKLOG, TODO, IN_PROGRESS, IN_REVIEW, DONE, CANCELED. Only TODO means "start it"; BACKLOG means "known, not started by itself" |
 | `tracker` | `set-status` | WRITE `tracker` | `{ok, message}` for `<key> <state>` |
 | `approval` | `verdict` | READ | `{state}` for `<pr number>`: NONE, PENDING, APPROVED, CHANGES or LOCKED |
 | `releases` | `status` | READ | one entry per app: live commit, waiting runs, unreleased PRs, history |

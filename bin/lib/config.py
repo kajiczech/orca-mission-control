@@ -17,7 +17,6 @@ WATCHDOG_STATE = f'{HOME}/watchdog.json'
 WATCHDOG_RECEIPT = f'{HOME}/.cache/watchdog-receipt.json'
 AUTOPILOT_STATE = f'{HOME}/autopilot.json'
 PHASES_STATE = f'{HOME}/phases-seen.json'
-ACTIONS_LOG = f'{HOME}/actions.jsonl'
 SETUP_HINT = 'run /mission-control-setup'
 TITLES = {'dispatcher': 'mission-control-dispatcher', 'dashboard': 'mission-control-dashboard',
           'watchdog': 'mission-control-watchdog'}
@@ -28,14 +27,6 @@ WRITE_KINDS = ('tracker', 'push', 'label', 'merge', 'approval', 'release')
 DRIVERS = ('WORKER', 'OWNER', 'AUTOPILOT')
 APPROVAL_MODES = ('HUMAN', 'BOT', 'BOT_THEN_LABEL')
 TOP_LEVEL = ('version', 'owner', 'home', 'repos', 'steps', 'writes', 'models', 'machine', 'phases', 'areas')
-MOVED = {
-    'extra_hard_limits': 'moved to local/hard-limits.md',
-    'commands': 'moved to local/rules.md (prose for the agents)',
-    'skills': 'moved to local/rules.md (name the skills there) or to an area handler',
-    'secrets': 'moved to local/ (keychain item names go in the settings of the area handler that uses them)',
-    'review': 'moved to local/: the review bot is a setting of the approval area',
-    'data': 'moved to local/rules.md (name your read-only data tools there)',
-}
 REPO_KEYS = ('id', 'github', 'checkout', 'base', 'orca_repo', 'workspaces_root')
 
 
@@ -72,14 +63,6 @@ class Repo:
     orca_repo: str
     workspaces_root: str
     areas: dict
-
-    @property
-    def owner(self):
-        return self.github.split('/', 1)[0]
-
-    @property
-    def name(self):
-        return self.github.split('/', 1)[1]
 
 
 W, O, A = 'WORKER', 'OWNER', 'AUTOPILOT'
@@ -140,8 +123,6 @@ def _table(raw, key, where='config.toml'):
 def _areas(raw, where):
     out = {}
     for name, body in raw.items():
-        if name in MOVED:
-            raise ConfigError(f'{where}: unknown area: {name} ({MOVED[name]})')
         if name not in AREAS:
             raise ConfigError(f'{where}: unknown area: {name}')
         if not isinstance(body, dict):
@@ -198,6 +179,13 @@ def _steps(raw):
         if driver not in DRIVERS:
             raise ConfigError(f'step {name}: driver {driver} is not one of {", ".join(DRIVERS)}')
         validate_agent(row, f'step {name}')
+        if type(row.get('on', True)) is not bool:
+            raise ConfigError(f'step {name}: on must be true or false without quotes')
+        if not isinstance(row.get('spec', ''), str):
+            raise ConfigError(f'step {name}: spec must be a file name')
+        for key in ('budget_tokens', 'budget_minutes'):
+            if type(row.get(key, 0)) is not int or row.get(key, 0) < 0:
+                raise ConfigError(f'step {name}: {key} must be a whole number, 0 for no budget')
         steps.append(Step(**{**row, 'name': name, 'driver': driver}))
     names = [s.name for s in steps]
     if len(set(names)) != len(names):
@@ -212,12 +200,10 @@ def _steps(raw):
 
 def parse(raw, home):
     for key in raw:
-        if key in MOVED:
-            raise ConfigError(f'config.toml: {key}: {MOVED[key]}')
         if key not in TOP_LEVEL:
             raise ConfigError(f'config.toml: unknown key: {key}')
     if raw.get('version') != 1:
-        raise ConfigError('config.toml: version must be 1 (run mc-doctor --migrate for an older file)')
+        raise ConfigError('config.toml: version must be 1')
     areas = _areas(_table(raw, 'areas'), 'config.toml')
     for name in REQUIRED_AREAS:
         if name not in areas:
@@ -228,11 +214,14 @@ def parse(raw, home):
         raise ConfigError(f"[writes]: unknown kind {', '.join(sorted(unknown))}")
     if any(type(value) is not bool for value in writes.values()):
         raise ConfigError('[writes]: use true or false without quotes')
+    port = _table(raw, 'home').get('dashboard_port', 8765)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ConfigError('[home]: dashboard_port must be a number from 1 to 65535')
     phases = {'aliases': {}, **_table(raw, 'phases')}
     return Config(home=home, version=1, owner=_table(raw, 'owner'), repos=_repos(raw.get('repos')),
                   steps=_steps(raw.get('steps')), writes={k: writes.get(k, False) for k in WRITE_KINDS},
                   models=_table(raw, 'models'), machine=_table(raw, 'machine'), phases=phases, areas=areas,
-                  dashboard_port=int(_table(raw, 'home').get('dashboard_port', 8765)))
+                  dashboard_port=port)
 
 
 @functools.cache

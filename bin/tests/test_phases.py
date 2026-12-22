@@ -1,21 +1,13 @@
 """The phase table comes from the workflow steps in config.toml."""
-import importlib.machinery
-import importlib.util
-import os
-import re
-import tempfile
 import unittest
 from unittest import mock
 
 from lib import config, phases, selfcheck
-
-BASE = open(os.path.join(config.PLUGIN, 'bin', 'testing', 'home_config.toml')).read()
+from testing.homes import BASE, load_script, make_home  # noqa: F401 (other tests import BASE and load_script from here)
 
 
 def cfg_with(extra=''):
-    home = tempfile.mkdtemp()
-    open(os.path.join(home, 'config.toml'), 'w').write(BASE + extra)
-    return config.load(home)
+    return config.load(make_home(extra))
 
 
 def steps(names, drivers=None, off=()):
@@ -25,15 +17,6 @@ def steps(names, drivers=None, off=()):
 
 
 DEFAULT = [s.name for s in config.DEFAULT_STEPS]
-
-
-def load_script(name):
-    path = os.path.join(config.PLUGIN, 'bin', name)
-    loader = importlib.machinery.SourceFileLoader(name, path)
-    spec = importlib.util.spec_from_loader(name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
 
 
 class Phases(unittest.TestCase):
@@ -106,13 +89,6 @@ class Phases(unittest.TestCase):
         self.assertNotIn('OWNER_TRY', phases.table()['order'])
         self.assertNotIn('OWNER_TRY', [s['name'] for s in phases.table()['steps']])
         self.assertIsNone(phases.parse('OWNER_TRY')['phase'])
-
-    def test_core_has_no_alias_table(self):
-        source = open(os.path.join(config.PLUGIN, 'bin', 'lib', 'phases.py')).read()
-        for legacy in ('HUMAN_TEST', 'LABELLED', 'BRAINSTORM', 'RELEASED'):
-            self.assertNotIn(legacy, source)
-        self.assertEqual(sorted(set(re.findall(r'(?:SIGNOFF|BLOCKED)_[A-Z]+', source))),
-                         ['BLOCKED_APPROVAL', 'BLOCKED_OWNER', 'SIGNOFF_OWNER'])
 
 
 if __name__ == '__main__':

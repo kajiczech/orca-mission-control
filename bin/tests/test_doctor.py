@@ -40,8 +40,7 @@ class Doctor(unittest.TestCase):
         open(os.path.join(no_login, 'config.toml'), 'w').write(BASE.replace('github_login = "alice"', ''))
         found = {c.name: c for c in doctor.config_checks(no_login)}
         self.assertFalse(found['config:owner'].ok)
-        self.assertTrue(found['config:repos'].ok)
-        self.assertTrue(found['config:area:audit'].ok)
+        self.assertTrue(found['config'].ok)
         broken = tempfile.mkdtemp()
         open(os.path.join(broken, 'config.toml'), 'w').write('version = 1\n[writes]\ndeploy = true\n')
         self.assertEqual([c.name for c in doctor.config_checks(broken)], ['config'])

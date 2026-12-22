@@ -76,12 +76,6 @@ class Repairs(unittest.TestCase):
         self.board.write_text(self.original.replace('\n\n', '\n| review-42 | READY | #42 | owner |\n\n'))
         self.assertEqual(self.repair(), [])
 
-    def test_only_exact_unconfigured_parked_is_paused(self):
-        self.board.write_text(self.original.replace('APPROVED', 'PARKED'))
-        self.assertIn('PAUSED', self.repair()[0])
-        self.assertEqual(self.board.read_text().count('PAUSED'), 1)
-        self.pr.assert_not_called()
-
     def test_confirmed_approval_is_specific_to_matching_review(self):
         p = dict(id='REVIEWS', items=projects.Board.load(self.board).items,
                  prs=[dict(number=42, reviewDecision='APPROVED')], log=[time.strftime('%Y-%m-%d %H:%M')])

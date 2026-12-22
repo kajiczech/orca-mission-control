@@ -6,15 +6,15 @@ import unittest
 from unittest import mock
 
 import release_lib
-from lib import areas, config
+from lib import areas, config, proc
 
 # The base branch, newest first: c6 is the tip, c1 the oldest.
 ORDER = {f'c{n}': 6 - n for n in range(1, 7)}
 SETTINGS = {
-    'apps': [{'key': 'web', 'title': 'Web', 'environment': 'prod-web', 'workflow': 'web.yaml', 'paths': ['web/']},
-             {'key': 'api', 'title': 'API', 'environment': 'prod-api', 'workflow': 'api.yaml', 'paths': ['api/'],
+    'apps': [{'key': 'web', 'title': 'Web', 'environment': 'prod-web', 'paths': ['web/']},
+             {'key': 'api', 'title': 'API', 'environment': 'prod-api', 'paths': ['api/'],
               'deploy_first': True},
-             {'key': 'admin', 'title': 'Admin', 'environment': 'prod-admin', 'workflow': 'web.yaml', 'paths': ['admin/']}],
+             {'key': 'admin', 'title': 'Admin', 'environment': 'prod-admin', 'paths': ['admin/']}],
     'migration_pattern': r'^api/.*/migrations/\d+_[^/]+\.py$', 'schema_path': 'api/schema.json'}
 REPO = {'id': 'shop', 'github': 'acme/shop', 'checkout': '/tmp/shop', 'base': 'main'}
 
@@ -68,6 +68,37 @@ class Settings(unittest.TestCase):
         from lib import collect
         self.assertIsNone(config.load().area('releases'))
         self.assertIsNone(collect.releases_data({}))
+
+
+class BaseHistory(unittest.TestCase):
+    """The base branch must be linear: a merge commit hides its pull request, as SKILL.md says."""
+
+    def test_reads_squashed_prs_with_their_migrations_and_no_merge_commit(self):
+        checkout = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def git(*args):
+            return proc.check(['git', *args], cwd=checkout).strip()
+
+        def commit(path, subject):
+            os.makedirs(os.path.dirname(os.path.join(checkout, path)), exist_ok=True)
+            with open(os.path.join(checkout, path), 'w') as file:
+                file.write(subject)
+            git('add', '-A')
+            git('commit', '-q', '-m', subject)
+            return git('rev-parse', 'HEAD')
+
+        git('init', '-q', '-b', 'main')
+        base = commit('api/start.py', 'start')
+        squashed = commit('api/orders/migrations/0002_total.py', 'Add totals (#7)')
+        commit('web/page.ts', 'Another app (#8)')
+        git('checkout', '-q', '-b', 'feature')
+        commit('api/merged.py', 'work')
+        git('checkout', '-q', 'main')
+        git('merge', '-q', '--no-ff', '-m', 'Merge pull request #9', 'feature')
+        c = release_lib.Context({**REPO, 'checkout': checkout}, SETTINGS)
+        found = release_lib.commits(c, base, git('rev-parse', 'HEAD'), ['api/'])
+        self.assertEqual([(f['sha'], f['number'], f['title'], f['migrations']) for f in found],
+                         [(squashed, 7, 'Add totals', ['api/orders/migrations/0002_total.py'])])
 
 
 class LiveAndWaiting(unittest.TestCase):

@@ -7,6 +7,9 @@ import re
 from lib import atomic, config
 
 
+VERDICTS = ('PASS', 'FAIL', 'SKIP', 'TODO')
+
+
 class Project:
     def __init__(self, folder):
         self.folder = folder
@@ -164,16 +167,23 @@ def pr_numbers(item):
     return sorted({int(n) for n in re.findall(r'#(\d+)\b', item.get('PR', ''))})
 
 
-def read_jsonl(path):
-    rows = []
-    for line in _read(path).splitlines():
+def read_lines(path):
+    """(the JSON objects of the file, the number of lines that are none)."""
+    rows, bad = [], 0
+    for line in filter(str.strip, _read(path).splitlines()):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            continue
+            row = None
         if isinstance(row, dict):
             rows.append(row)
-    return rows
+        else:
+            bad += 1
+    return rows, bad
+
+
+def read_jsonl(path):
+    return read_lines(path)[0]
 
 
 def append_jsonl(path, row):

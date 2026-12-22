@@ -44,6 +44,24 @@ class DirectUpdates(unittest.TestCase):
         self.assertEqual(needs.resolved_ids(projects.read_jsonl(self.path)), {'ask:one'})
         self.assertFalse(self.path.with_name('gates.jsonl').exists())
 
+    def test_an_ask_and_a_gate_go_with_the_row(self):
+        with mock.patch('sys.stdout', new=io.StringIO()) as out:
+            self.update('--phase', 'OWNER_TRY', '--ask', 'Try it', '--link', 'http://x', '--gate', 'REVIEW=PASS', '--head', 'abc1234')
+        ask = projects.read_jsonl(self.path)[-1]
+        self.assertEqual((ask['ask'], ask['link'], ask['for_phase']), ('Try it', 'http://x', 'OWNER_TRY'))
+        self.assertEqual(out.getvalue().strip(), needs.ask_id('P', ask))
+        gate = projects.read_jsonl(self.path.with_name('gates.jsonl'))
+        self.assertEqual([(g['step'], g['round'], g['verdict'], g['head']) for g in gate], [('REVIEW', 1, 'PASS', 'abc1234')])
+
+    def test_a_gate_that_no_reader_knows_changes_nothing(self):
+        before = self.board.read_text()
+        for args in (['--gate', 'REVIEW=ACCEPT', '--head', 'a'], ['--gate', 'REVIEW=PASS'], ['--gate', 'AUDIT=SKIP'],
+                     ['--link', 'http://x'], ['--head', 'a']):
+            with self.assertRaises(SystemExit):
+                self.update(*args)
+        self.assertEqual(self.board.read_text(), before)
+        self.assertFalse(self.path.with_name('gates.jsonl').exists())
+
     def test_unknown_id_other_item_bad_row_and_dry_run_change_nothing(self):
         before = self.board.read_text()
         for args in [('--resolve', 'ask:guess'), ('--resolve', 'ask:two'), ('--waiting', 'bad|cell'),

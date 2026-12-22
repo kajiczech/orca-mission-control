@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from lib import autopilot as auto, closing, config, gh, machine, orca, proc, projects, shipping, usage
-from tests.test_decisions import facts, HEAD
+from tests.test_shipping import HEAD, facts
 
 
 class Duties(unittest.TestCase):
@@ -155,6 +155,7 @@ class Duties(unittest.TestCase):
     def test_same_pr_and_head_in_two_repos_ship_independently(self):
         self.repos('one', 'two')
         gh.pr_state.return_value = {'state': 'OPEN'}
+        self.use(gh, 'merge_method')
         status = self.use(shipping, 'ship_status', dict(action='merge', facts=facts(), label='ok'))
         auto.label_and_queue(self.tick)
         auto.label_and_queue(self.tick)
@@ -172,15 +173,13 @@ class Duties(unittest.TestCase):
         self.assertEqual(len(self.state.done), 4)
         self.assertIn('--add-label', self.run.call_args.args[0])
 
-    def test_existing_marks_migrate_only_when_unambiguous(self):
-        self.state.done = {'released:42': 'then', 'label:42:hash': 'today', 'budget:x': 'now'}
-        repo = SimpleNamespace(github='org/shop')
-        self.state.scope_marks([repo, SimpleNamespace(github='org/other')])
-        self.assertIn('released:42', self.state.done)
-        self.state.scope_marks([repo])
-        self.state.scope_marks([repo])
-        self.assertEqual(self.state.done, {'released:org/shop:42': 'then', 'label:org/shop:42:hash': 'today',
-                                           'budget:x': 'now'})
+    def test_without_a_merge_queue_the_merge_names_its_method(self):
+        self.repos('one')
+        gh.pr_state.return_value = {'state': 'OPEN'}
+        self.use(shipping, 'ship_status', dict(action='merge', facts=facts(), label='ok'))
+        self.use(gh, 'merge_method', '--squash')
+        auto.label_and_queue(self.tick)
+        self.assertEqual(self.run.call_args.args[0][-1], '--squash')
 
     def test_releases_are_scoped_by_repo(self):
         self.repos('one', 'two')

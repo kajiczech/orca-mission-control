@@ -91,6 +91,11 @@ class BoardAgainstReality(unittest.TestCase):
                          ['row-names-old-agent'])
         self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', workers=[{'item': 'a', 'id': 'ctx_1'}], **cell)), [])
 
+    def test_lines_that_no_reader_can_use(self):
+        found = data(phase='BUILDING')
+        found['projects'][0]['bad_lines'] = {'gates.jsonl': 3}
+        self.assertEqual(keys(found), ['bad-lines'])
+
     def test_a_failed_orca_read_reports_no_missing_agent(self):
         self.assertEqual(keys({**data(phase='SHEPHERD', path='/w/a'), 'errors': {'workers:run_1': 'offline'}}), [])
 

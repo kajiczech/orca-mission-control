@@ -1,9 +1,9 @@
-"""actions.jsonl in the home: one line per outside write that ran, with a hint how to undo it by hand."""
+"""actions.jsonl in the home: one line per outside write that ran or failed, with a hint how to undo it by hand."""
 import json
 import os
 import time
 
-from lib import config
+from lib import config, projects
 
 
 def path(home=None):
@@ -32,7 +32,7 @@ def undo_hint(argv, kind):
 
 def append(kind, argv, cwd, item, undo, home=None, exit_code=0):
     row = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'kind': kind, 'argv': list(argv), 'cwd': cwd, 'item': item,
-           'undo': undo, 'exit': exit_code}
+           'undo': undo, 'exit_code': exit_code}
     with open(path(home), 'a', encoding='utf-8') as f:
         f.write(json.dumps(row, ensure_ascii=False) + '\n')
     return row
@@ -40,19 +40,5 @@ def append(kind, argv, cwd, item, undo, home=None, exit_code=0):
 
 def last(n=50, home=None):
     """The newest n readable lines, newest first, and the number of unreadable lines: (rows, bad)."""
-    rows, bad = [], 0
-    try:
-        lines = open(path(home), encoding='utf-8').read().splitlines()
-    except FileNotFoundError:
-        return [], 0
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            bad += 1
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-        else:
-            bad += 1
+    rows, bad = projects.read_lines(path(home))
     return rows[::-1][:n], bad

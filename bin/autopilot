@@ -7,6 +7,7 @@ Usage:
 Duties include repair_phases, review_approved, close_finished, label_and_queue, release, item_agent, setup_tabs, budget and usage_cap.
 Actions go to projects/<P>/events.jsonl; done facts to autopilot.json; one AUTOPILOT message to the dispatcher.
 """
+import argparse
 import os
 import sys
 
@@ -15,11 +16,16 @@ from lib import autopilot  # noqa: E402
 
 
 def main():
-    names = [a for a in sys.argv[1:] if not a.startswith('--')]
-    unknown = [n for n in names if n not in autopilot.DUTIES]
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--dry', action='store_true')
+    mode.add_argument('--apply', action='store_true')
+    parser.add_argument('duties', nargs='*', metavar='duty')
+    args = parser.parse_args()
+    unknown = [name for name in args.duties if name not in autopilot.DUTIES]
     if unknown:
-        sys.exit(f"unknown duty: {', '.join(unknown)}; duties: {', '.join(autopilot.DUTIES)}")
-    for line in autopilot.tick(apply='--apply' in sys.argv, only=names or None):
+        parser.error(f"unknown duty: {', '.join(unknown)}; duties: {', '.join(autopilot.DUTIES)}")
+    for line in autopilot.tick(apply=args.apply, only=args.duties or None):
         print(line)
 
 

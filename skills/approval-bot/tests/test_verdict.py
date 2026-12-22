@@ -7,6 +7,7 @@ import unittest
 import bot_lib
 from lib import config, proc
 from testing import shimtools
+from testing.fakegh import fake_gh
 
 BOT = {'login': 'review-bot[bot]', 'trigger': 'REQUEST', 'lock_marker': 'review-lock'}
 
@@ -27,19 +28,31 @@ class Verdict(unittest.TestCase):
         reviews.append(review('CHANGES_REQUESTED', '2026-12-05T10:00:00Z'))
         self.assertEqual(bot_lib.verdict(reviews, {}, BOT), 'CHANGES')
 
+    def test_a_dismissed_review_does_not_bring_an_older_one_back(self):
+        reviews = [review('CHANGES_REQUESTED', '2026-12-01T10:00:00Z'), review('DISMISSED', '2026-12-02T10:00:00Z')]
+        self.assertEqual(bot_lib.verdict(reviews, {}, BOT), 'NONE')
+        self.assertEqual(bot_lib.verdict(reviews, {'users': [{'login': BOT['login']}]}, BOT), 'PENDING')
+
     def test_no_bot_review_gives_none(self):
         self.assertEqual(bot_lib.verdict([review('APPROVED', 'x', login='alice')], {'users': []}, BOT), 'NONE')
         self.assertEqual(bot_lib.verdict([], {'users': [{'login': 'review-bot[bot]'}]}, BOT), 'PENDING')
 
-    def test_adapter_reads_through_gh(self):
-        fakes = shimtools.fake_bin(outputs={'gh': json.dumps([review('APPROVED', '2026-12-02T10:00:00Z')])})
-        env = shimtools.shim_env(fakes, dry=True)
-        env.update(MC_SETTINGS=json.dumps({'mode': 'BOT', 'bot': BOT}), MC_REPO=json.dumps({'id': 'shop', 'github': 'acme/shop'}))
+    def adapter(self, answers):
+        folder, data = fake_gh(answers)
+        env = shimtools.shim_env(folder, dry=True)
+        env.update(GH_FIXTURES=data, GH_CALLS=os.path.join(folder, 'calls.log'),
+                   MC_SETTINGS=json.dumps({'mode': 'BOT', 'bot': BOT}), MC_REPO=json.dumps({'id': 'shop', 'github': 'acme/shop'}))
         adapter = os.path.join(config.PLUGIN, 'skills', 'approval-bot', 'adapter')
-        result = proc.run([sys.executable, adapter, 'verdict', '12'], env=env, timeout=30)
+        return proc.run([sys.executable, adapter, 'verdict', '12'], env=env, timeout=30)
+
+    def test_adapter_reads_every_page_and_fails_on_a_failed_read(self):
+        pages = [[review('CHANGES_REQUESTED', '2026-12-01T10:00:00Z')], [review('APPROVED', '2026-12-02T10:00:00Z')]]
+        answers = {'api repos/acme/shop/pulls/12/reviews?per_page=100 --paginate --slurp': pages,
+                   'api repos/acme/shop/pulls/12/requested_reviewers': {'users': []}}
+        result = self.adapter(answers)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {'state': 'APPROVED'})
-        self.assertEqual(shimtools.ran(fakes)[0][:3], ['gh', 'api', 'repos/acme/shop/pulls/12/reviews?per_page=100'])
+        self.assertNotEqual(self.adapter({}).returncode, 0)
 
 
 if __name__ == '__main__':
