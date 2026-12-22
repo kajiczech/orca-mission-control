@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import config, needs, phases, projects  # noqa: E402
+from lib import config, critics, needs, orca, phases, projects, workspaces  # noqa: E402
 
 
 def arguments():
@@ -43,7 +43,14 @@ def new_phase(parser, item, wanted):
     return phase
 
 
-def gate_row(parser, args, gates, now):
+def workspace(parser, item):
+    try:
+        return workspaces.workspace_path(projects.workspace_cell(item), workspaces.orca_rows(orca.worktrees()))
+    except orca.OrcaError as error:
+        parser.error(f'Orca does not answer, so the run cannot be checked: {error}')
+
+
+def gate_row(parser, args, item, gates, now):
     step, _, verdict = args.gate.partition('=')
     if step != step.upper() or not step or verdict not in projects.VERDICTS:
         parser.error(f"--gate is STEP={'|'.join(projects.VERDICTS)}")
@@ -51,6 +58,9 @@ def gate_row(parser, args, gates, now):
         parser.error('A REVIEW gate needs --head: autopilot ships only the commit that was reviewed.')
     if verdict == 'SKIP' and not args.note:
         parser.error('A SKIP needs its reason in --note.')
+    pin = config.load().step(step)
+    if verdict == 'PASS' and critics.pinned(pin) and (why := critics.problem(pin, workspace(parser, item))):
+        parser.error(f'{why}. {critics.instruction(pin)}')
     earlier = sum(g.get('item') == args.item and g.get('step') == step for g in gates)
     row = {'time': now, 'item': args.item, 'step': step, 'round': earlier + 1, 'verdict': verdict, 'head': args.head,
            'report': args.report, 'reason' if verdict == 'SKIP' else 'note': args.note}
@@ -83,7 +93,7 @@ def main():
         parser.error('--head, --report and --note describe a --gate.')
     phase = new_phase(parser, item, args.phase)
     now = time.strftime('%Y-%m-%d %H:%M')
-    gate = gate_row(parser, args, project.gates(), now) if args.gate else None
+    gate = gate_row(parser, args, item, project.gates(), now) if args.gate else None
     # The row goes first: it is the only write that can be refused.
     changes = {'Phase': phase, 'Waiting for': args.waiting, 'Last event': f'{now} {args.event}'}
     if not projects.update_item(project.path('board.md'), args.item, changes, expected=item,

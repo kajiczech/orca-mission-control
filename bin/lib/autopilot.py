@@ -293,6 +293,9 @@ def close_workspace(t, project, item, pr, key):
         return
     branch = t.snap.branch(path)
     orca.worktree_rm(path)
+    for _, other in t.items():
+        if other['_path'] == path:
+            other['_path'] = None  # gone: no later duty of this tick may look for it
     results.append('workspace closed')
     if branch and machine.delete_branch(branch, project.repo.checkout).returncode == 0:
         results.append(f'local branch {branch} deleted')

@@ -29,7 +29,7 @@ Read this before you create a workspace, start or stop a worker, or wait for eve
 1. Check reference/usage-and-cleanup.md before every new worker. Respect the hard stop for all agents.
 2. Run `"$MC_PLUGIN/bin/agents" --select --worktree branch:<branch> --step <STEP>` using the same workspace selector as the launch. For home tasks without a workflow step, omit `--step`.
 3. Supply the returned `flags` array as separate arguments to `worker-start`. Never use shell eval. The selector checks enabled agents on the target host at launch time. Stop on error. Never guess a replacement.
-4. Without a pin, inherit Orca's default agent and leave model and effort unset. An explicit step agent wins. Give every agent a plain-language brief and paths to the relevant instructions.
+4. Without a pin, inherit Orca's default agent and leave model and effort unset. An explicit step agent wins. A critic step with a pinned model needs the line `Mission Control step: <STEP>` in the task of its worker. Give every agent a plain-language brief and paths to the relevant instructions.
 
 ## The common brief
 

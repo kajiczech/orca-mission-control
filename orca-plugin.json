@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "mission-control",
-  "name": "Mission Control",
+  "name": "Mission Control (beta)",
   "version": "0.1.0",
-  "description": "Set up agent workflows in Orca. Track projects, answer agents, review changes and manage releases in one sidebar.",
+  "description": "Beta. Set up agent workflows in Orca. Track projects, answer agents, review changes and manage releases in one sidebar.",
   "engines": {
     "orca": ">=1.4.314"
   },
@@ -37,7 +37,7 @@
   ],
   "license": "MIT",
   "icon": "orca/icon.png",
-  "cover": { "path": "orca/cover.png", "alt": "Mission Control with two sample projects, a pending decision and the review stages for a shopping cart." },
+  "cover": { "path": "orca/cover.png", "alt": "The Mission Control panel with sample projects: counts of requests, agents, items and pull requests, and one pending decision." },
   "author": {
     "name": "The Mission Control authors"
   }

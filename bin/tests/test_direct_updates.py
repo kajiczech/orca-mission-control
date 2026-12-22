@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lib import collect, config, needs, projects, workspaces
+from lib import collect, config, critics, needs, orca, projects, workspaces
 from tests.test_phases import BASE, load_script
 
 
@@ -52,6 +52,19 @@ class DirectUpdates(unittest.TestCase):
         self.assertEqual(out.getvalue().strip(), needs.ask_id('P', ask))
         gate = projects.read_jsonl(self.path.with_name('gates.jsonl'))
         self.assertEqual([(g['step'], g['round'], g['verdict'], g['head']) for g in gate], [('REVIEW', 1, 'PASS', 'abc1234')])
+
+    def test_a_pinned_audit_passes_only_with_its_proven_run(self):
+        Path(config.HOME, 'config.toml').write_text(BASE + '\n[models]\nAUDIT = { agent = "claude", model = "opus" }\n')
+        config.load.cache_clear()
+        with mock.patch.object(orca, 'worktrees', return_value=[]), \
+                mock.patch.object(critics, 'newest_run', return_value={'claude-opus-5-5'}):
+            with self.assertRaises(SystemExit):
+                self.update('--gate', 'AUDIT=PASS')
+            self.assertFalse(self.path.with_name('gates.jsonl').exists())
+            self.update('--gate', 'AUDIT=FAIL')
+            with mock.patch.object(workspaces, 'workspace_path', return_value='/work/cart'):
+                self.update('--gate', 'AUDIT=PASS')
+        self.assertEqual([g['verdict'] for g in projects.read_jsonl(self.path.with_name('gates.jsonl'))], ['FAIL', 'PASS'])
 
     def test_a_gate_that_no_reader_knows_changes_nothing(self):
         before = self.board.read_text()

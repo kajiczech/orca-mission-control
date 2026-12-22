@@ -22,7 +22,7 @@ Default order. The board's handling may skip or add a step; each skip or added s
 8. **APPROVAL** and **QUEUE**: shipping.md and the approval handler. Autopilot labels and queues when the rules allow it.
 9. **Merged**: send the dispatcher your last line (below) and stop. Autopilot frees the workspace; the dispatcher runs the ship check.
 
-Use the current provider's defaults for sub-agents unless a step sets a compatible model and effort.
+Use the current provider's defaults for sub-agents, except for a step with a pinned model: its text in the playbook names the model and the line that the prompt needs. A sub-agent takes YOUR model when you name none, so always name it. If you cannot start that model, ask the dispatcher for an independent worker.
 
 ## Fresh critics
 

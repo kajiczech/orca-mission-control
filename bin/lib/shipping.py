@@ -8,7 +8,7 @@ Two separate decisions:
 import re
 import time
 
-from lib import areas, config, gh, phases
+from lib import areas, config, critics, gh, phases
 
 MONEY_PATH = re.compile(r'(^|/)[^/]*(payment|subscription|billing)[^/]*(/|$)', re.I)
 OWNER_HOLD = {'SIGNOFF_OWNER', 'BLOCKED_OWNER', 'BLOCKED_APPROVAL', 'FAILED', 'PAUSED'}
@@ -103,8 +103,7 @@ def owner_try_blockers(item, gate_rows, human_default):
     rows = [g for g in gate_rows if g.get('item') == item.get('Item') and phases.canonical(g.get('step')) == 'OWNER_TRY']
     last = rows[-1] if rows else {}
     verdict = last.get('verdict')
-    owner_skip = verdict == 'SKIP' and 'owner' in f"{last.get('reason', '')} {last.get('note', '')}".lower()
-    if human_default == 'always' and not (verdict == 'PASS' or owner_skip):
+    if human_default == 'always' and not (verdict == 'PASS' or critics.owner_skipped(last)):
         return ['the owner has not tried it (human_test_default always): OWNER_TRY first']
     if rows and verdict not in ('PASS', 'SKIP'):
         return ['owner try not passed']
@@ -127,9 +126,9 @@ def label_blockers(facts, item, gate_rows, is_allowed, settings, verdict=None):
     return out
 
 
-def queue_blockers(facts, merge_allowed, owner_try=()):
+def queue_blockers(facts, merge_allowed, held=()):
     """Every reason not to run `gh pr merge` now. Empty list = queue it."""
-    out = ([] if merge_allowed else ['WORKFLOW allow.merge_queue is false']) + list(owner_try)
+    out = ([] if merge_allowed else ['WORKFLOW allow.merge_queue is false']) + list(held)
     out += open_pr_blockers(facts)
     if facts['in_queue']:
         out.append('already in the merge queue')
@@ -140,14 +139,15 @@ def queue_blockers(facts, merge_allowed, owner_try=()):
     return out
 
 
-def decide(facts, item, gate_rows, label_allowed, merge_allowed, settings, human_default=None, verdict=None):
+def decide(facts, item, gate_rows, label_allowed, merge_allowed, settings, human_default=None, verdict=None, pins=()):
     """{'action': 'label' | 'merge' | None, 'label_blockers': [...], 'queue_blockers': [...]}.
 
-    settings: approval() with gate_files resolved; verdict: the review bot's state when the approval area has a bot."""
+    settings: approval() with gate_files resolved; verdict: the review bot's state when the approval area has a bot;
+    pins: critics.blockers(), the critic steps without a proven run on their pinned model."""
     labelled = bool(settings['label']) and settings['label'] in facts['labels']
-    owner_try = owner_try_blockers(item, gate_rows, human_default)
-    label = [] if labelled else owner_try + label_blockers(facts, item, gate_rows, label_allowed, settings, verdict)
-    queue = queue_blockers(facts, merge_allowed, owner_try)
+    held = owner_try_blockers(item, gate_rows, human_default) + list(pins)
+    label = [] if labelled else held + label_blockers(facts, item, gate_rows, label_allowed, settings, verdict)
+    queue = queue_blockers(facts, merge_allowed, held)
     if not queue:
         action = 'merge'
     elif not labelled and not label and facts['review_decision'] != 'APPROVED':
@@ -175,9 +175,10 @@ def ship_status(project, item, number, fresh=False):
         if not fresh:
             _SHIP_CACHE[(repo, project.repo_id, number)] = cached
     _, facts, settings, verdict = cached
-    return {**decide(facts, item, project.gates(), allowed(project, number, settings),
-                              project.allows('merge_queue'), settings,
-                              project.workflow.get('human_test_default'), verdict), 'facts': facts, 'label': settings['label']}
+    gates = project.gates()
+    found = decide(facts, item, gates, allowed(project, number, settings), project.allows('merge_queue'), settings,
+                   project.workflow.get('human_test_default'), verdict, critics.blockers(item, gates))
+    return {**found, 'facts': facts, 'label': settings['label']}
 
 
 def approval_verdict(repo_id, number, settings):

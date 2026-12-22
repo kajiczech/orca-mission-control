@@ -24,6 +24,7 @@ Read this when you need a key of `$MISSION_CONTROL_HOME/config.toml`. One line p
 | `steps[].model`, `steps[].effort` | Optional model and effort. Effort requires a model. Set an explicit agent whenever you pin a model. |
 | `steps[].budget_tokens`, `steps[].budget_minutes` | Over budget, autopilot stops the item and asks the owner. 0 = no budget. |
 | `writes.tracker`, `writes.push`, `writes.label`, `writes.merge`, `writes.approval`, `writes.release` | Write kinds that are on (core, Dry run and write kinds). A missing one is `false`; setup proposes all six. |
+| `models.<STEP>` | `{ agent, model, effort }` for one step, for example `AUDIT = { agent = "claude", model = "opus" }`, without a `[[steps]]` list. For PLAN_REVIEW, AUDIT, REVIEW and MANUAL_TEST with the agent `claude`, a pin (here or in `[[steps]]`) is enforced: a PASS counts only when Claude Code's session files show that the newest run used this model, and autopilot does not label or merge before it. `opus` fits every Opus version. The runs of other agents cannot be checked. |
 | `models.dispatcher` | Optional `{ agent, model, effort }` for a new dispatcher. A model requires an agent. |
 | `machine.review_slots` | Number of port slots for team reviews. |
 | `machine.scan_services` | `false` hides this machine's dev servers and Docker stacks from the dashboard (the demo uses it). Default `true`. |

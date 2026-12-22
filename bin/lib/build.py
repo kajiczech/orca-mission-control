@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from lib import areas, atomic, config
+from lib import areas, atomic, config, critics
 
 FIXED_LIMITS = ('Never push to the base branch', 'Never `--admin`', 'Never merge over red checks',
                 'Never put the self-approve label on')
@@ -57,6 +57,8 @@ def _step_part(step, home, skill):
     text += f'\n\nDriver: {step.driver}.'
     extra = [f'{k}: {v}' for k, v in (('agent', step.agent), ('model', step.model), ('effort', step.effort),
                                        ('budget_tokens', step.budget_tokens), ('budget_minutes', step.budget_minutes)) if v]
+    if critics.pinned(step):
+        extra.append(critics.instruction(step))
     return (path if os.path.isfile(path) else None), text + ('\n\n' + ', '.join(extra) if extra else '')
 
 

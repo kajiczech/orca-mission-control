@@ -71,6 +71,8 @@ DEFAULT_STEPS = tuple(Step(name, driver) for name, driver in (
     ('MANUAL_TEST', W), ('PUSHED', A), ('SHEPHERD', A), ('APPROVAL', A), ('QUEUE', A), ('SHIP_CHECK', A), ('DONE', A)))
 REQUIRED_STEPS = ('APPROVAL', 'QUEUE', 'SHIP_CHECK', 'DONE')
 _DEFAULT_DRIVER = {s.name: s.driver for s in DEFAULT_STEPS}
+# Fresh critics work beside the item's agent. Orca closes them after their report.
+CRITIC_STEPS = ('PLAN_REVIEW', 'AUDIT', 'REVIEW', 'MANUAL_TEST')
 STEP_KEYS = {f.name for f in dataclasses.fields(Step)}
 
 
@@ -198,6 +200,23 @@ def _steps(raw):
     return tuple(steps)
 
 
+def _pin_models(steps, models):
+    """[models] can name a step: it sets the agent and model without a copy of the whole [[steps]] list."""
+    by_name = {s.name: s for s in steps}
+    for name, row in models.items():
+        if name not in by_name:
+            if name.upper() in by_name:
+                raise ConfigError(f'[models]: write the step {name} in upper case: {name.upper()}')
+            continue
+        if not isinstance(row, dict) or not {'agent', 'model'} <= set(row) <= {'agent', 'model', 'effort'}:
+            raise ConfigError(f'[models] {name}: expected {{ agent, model }} and an optional effort')
+        validate_agent(row, f'[models] {name}')
+        if by_name[name].agent or by_name[name].model:
+            raise ConfigError(f'step {name} has its model in both [models] and [[steps]]: keep one')
+        by_name[name] = dataclasses.replace(by_name[name], **row)
+    return tuple(by_name.values())
+
+
 def parse(raw, home):
     for key in raw:
         if key not in TOP_LEVEL:
@@ -217,10 +236,11 @@ def parse(raw, home):
     port = _table(raw, 'home').get('dashboard_port', 8765)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ConfigError('[home]: dashboard_port must be a number from 1 to 65535')
+    models = _table(raw, 'models')
     phases = {'aliases': {}, **_table(raw, 'phases')}
     return Config(home=home, version=1, owner=_table(raw, 'owner'), repos=_repos(raw.get('repos')),
-                  steps=_steps(raw.get('steps')), writes={k: writes.get(k, False) for k in WRITE_KINDS},
-                  models=_table(raw, 'models'), machine=_table(raw, 'machine'), phases=phases, areas=areas,
+                  steps=_pin_models(_steps(raw.get('steps')), models), writes={k: writes.get(k, False) for k in WRITE_KINDS},
+                  models=models, machine=_table(raw, 'machine'), phases=phases, areas=areas,
                   dashboard_port=port)
 
 

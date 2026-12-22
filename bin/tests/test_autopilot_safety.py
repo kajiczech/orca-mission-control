@@ -90,16 +90,17 @@ class Duties(unittest.TestCase):
 
     def test_done_item_without_a_pr_closes_unless_an_open_item_shares_the_workspace(self):
         shop, other = self.repos('shop', 'other')
-        item = shop.board.items[0]
+        item, path = shop.board.items[0], shop.board.items[0]['_path']
         item.update(PR='', _phase={'phase': 'BUILDING'})
-        other.board.items[0].update(PR='', _path=item['_path'])
+        other.board.items[0].update(PR='', _path=path)
         auto.close_finished(self.tick)
         item['_phase'] = {'phase': 'DONE'}
         auto.close_finished(self.tick)
         self.rm.assert_not_called()
         other.board.items[0]['_phase'] = {'phase': 'DONE'}
         auto.close_finished(self.tick)
-        self.rm.assert_called_with(item['_path'])
+        self.rm.assert_called_once_with(path)
+        self.assertEqual([item['_path'], other.board.items[0]['_path']], [None, None])
         self.assertTrue(self.safe.call_args.args[3])
 
     def test_dispatcher_hears_once_why_finished_work_stays(self):

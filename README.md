@@ -1,4 +1,6 @@
-# Mission Control for Orca
+# Mission Control for Orca (beta)
+
+> **Beta:** it works in daily use, but settings and behavior can still change between versions. Start with one repo, keep `merge` and `release` off until you trust it, and [report problems](https://github.com/kajiczech/orca-mission-control/issues).
 
 Mission Control is a plugin for [Orca](https://orca.dev), the desktop app for coding agents. It is for a developer who runs many coding agents at the same time and wants to make only the decisions.
 

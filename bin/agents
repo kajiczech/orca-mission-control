@@ -33,10 +33,6 @@ def last_texts(dispatch, tail):
     return texts[-tail:]
 
 
-# Fresh critics work beside the item's agent. Orca closes them after their report.
-CRITIC_STEPS = ('PLAN_REVIEW', 'AUDIT', 'REVIEW', 'MANUAL_TEST')
-
-
 def selection(worktree=None, step=None):
     """Resolve each fresh worker on the target host. Leave unpinned models to the agent."""
     scope = ('--worktree', worktree) if worktree else ()
@@ -55,7 +51,7 @@ def selection(worktree=None, step=None):
     if step and step.model and not pinned:
         raise orca.OrcaError(f'{step.name}: set agent with model, or remove model and effort to inherit Orca defaults.')
     flags = ['--agent', agent]
-    if step and step.name not in (*CRITIC_STEPS, 'dispatcher'):
+    if step and step.name not in (*config.CRITIC_STEPS, 'dispatcher'):
         flags.append('--keep-open')
     if step and step.model:
         flags.extend(['--model', step.model])

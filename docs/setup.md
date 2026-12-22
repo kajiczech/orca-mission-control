@@ -53,7 +53,16 @@ The dispatcher uses a separate local launcher that supports Codex and Claude Cod
 
 Setup continues as Front Desk in the same conversation. **Open Front Desk** focuses an existing session. A new Front Desk always uses Orca’s default independently of the dispatcher and workflow steps. To check the current choice without opening a session, run `bin/agents --select --role desk`. Front Desk reads current information when asked. It has no scheduled polling of its own.
 
-To override a workflow step or the dispatcher, set `agent` in the relevant `[[steps]]` block or `[models.dispatcher]`. A model requires an explicit agent and effort requires a model. For older model-only settings, add the matching agent ID or remove model and effort to inherit the default.
+To choose the model of one step, add it to `[models]` in `config.toml`:
+
+```toml
+[models]
+AUDIT = { agent = "claude", model = "opus" }
+```
+
+For the critic steps (`PLAN_REVIEW`, `AUDIT`, `REVIEW`, `MANUAL_TEST`) on Claude Code this is enforced: autopilot does not label or merge a pull request until the session files prove that the step ran on that model. Only you can skip such a step.
+
+You can also set `agent` in a `[[steps]]` block or in `[models.dispatcher]`. A model requires an explicit agent and effort requires a model. For older model-only settings, add the matching agent ID or remove model and effort to inherit the default.
 
 ## Monitoring
 
