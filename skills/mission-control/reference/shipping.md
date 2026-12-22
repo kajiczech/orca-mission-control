@@ -14,7 +14,7 @@ Run the repo's quality gates for the affected code locally (lint, types, unit te
 
 ## SHEPHERD (item agent)
 
-- Watch CI: fix failures, rerun flaky jobs on your own PR, resolve merge conflicts, answer review findings. Stop at merge-ready, or with `STOPPED: <why>`.
+- Watch CI: fix failures, rerun flaky jobs on your own PR, resolve merge conflicts, answer review findings. Fix a finding of the review bot, or answer it in its thread with the evidence that it does not apply, and trigger the bot again; never ask the owner to overrule it with the self-approve label. Stop at merge-ready, or with `STOPPED: <why>`.
 - Never edit the PR title or body while CI runs.
 - A STOP goes back to BUILDING or to the dispatcher, by its reason.
 

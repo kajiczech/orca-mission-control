@@ -11,6 +11,7 @@ The steps and their order come from `config.toml` `[[steps]]`; the playbook list
 - **Each item gets its own handling**: the steps and gates are defaults (reference/phases.md, Handling).
 - **Any step may be skipped** when it does not make sense for the item, the owner's steps included, when you are confident they are not needed. Each skip gets a SKIP gate line with a short reason.
 - **Any step may be added** when the item needs it (a performance check, a migration dry run, a security review, a device matrix), with an upper-case id and a gate line (reference/dashboard-data.md).
+- **The owner has two stops**: SIGNOFF before the build and OWNER_TRY after it, each only when the item needs it. After them the item ships without another question. Never add a "GO to ship", for an urgent fix or a risky change either: put the risk in the plan that the owner signs off. Only the owner's own words "do not ship" for that item hold it. "Prepare a fix" is not a hold.
 - **What never bends**: the hard limits, the owner's sign-off cases (reference/phases.md, SIGNOFF), green CI before merge, and a test that fails when a fix is reverted.
 - Items stay big: one item = one PR with all its changes, unless the approval handler or a project rule asks for a separate PR (for example infrastructure).
 

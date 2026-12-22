@@ -9,6 +9,7 @@ Use the command runner supplied in the Front Desk prompt for every shell command
 - The owner's terminal in the home workspace, opened by Orca with the selected default agent. It talks to the owner only: status, questions, decisions, steering. It reads `index.md`, boards, plans and the tracker, and answers in a few lines.
 - It never binds a Run, never waits on workers and never monitors (core, Roles). When the owner asks the front desk to watch something, it hands the watch to the dispatcher in one line.
 - The owner's decisions go into the board `## Decisions` (and WORKFLOW.md when the owner changes scope), then one line to the dispatcher: `orca terminal send --terminal <dispatcher handle> --text "<decision; read the board>" --enter`.
+- Relay the owner's request in their own words. Never add a condition that they did not state, such as "GO before ship" (core, The flow).
 - A small task without a project goes to the dispatcher the same way: it registers it under Quick tasks (reference/quick-tasks.md). Give it to one sub-agent when it needs no workspace.
 - "agents" → run `bin/agents`.
 - "tell <worker> X" → `orca orchestration send --run <run> --to dispatch:<id> --subject "From the owner" --body "X"`, plus a board Decision when X is a decision.
