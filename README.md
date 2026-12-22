@@ -91,7 +91,7 @@ flowchart LR
 - **Front desk**: the agent you talk to. It answers and steers. It never runs timers or monitoring.
 - **Dispatcher**: a second agent that handles events and watchdog messages. It takes in work, starts item agents, and writes the boards.
 - **Item agents**: one long-lived agent per item, in its own Orca workspace. It drives the item from build to merge.
-- **Watchdog and autopilot**: scripts for the mechanical work: restart and nudge sessions, add labels, queue PRs, clean up, track releases, stop items over budget, pause at the usage limit.
+- **Watchdog and autopilot**: scripts for the mechanical work: restart and nudge sessions, add labels, queue PRs, clean up, close finished setup tabs, track releases, stop items over budget, pause at the usage limit.
 - **Dashboard**: a local page with what needs you, the pipeline per item, and links: Open in Orca, Watch, Test here, PR, Release.
 
 ### Areas and handlers

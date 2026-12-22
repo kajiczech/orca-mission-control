@@ -47,12 +47,11 @@ def known_workspaces():
 
 
 def focus_workspace(path):
-    # Switch to the workspace's first terminal; opening a file left an AGENTS.md tab behind on every click.
     try:
-        terminals = orca.call('terminal', 'list', '--worktree', f'path:{path}').get('terminals') or []
+        orca.show_workspace(path)
+        return True
     except orca.OrcaError:
         return False
-    return bool(terminals) and orca_ok('terminal', 'switch', '--terminal', terminals[0]['handle'])
 
 
 def preview_url(item):
@@ -266,9 +265,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ok = bool(workers)
         if ok:
             path = workers[0].get('path')
-            if path in known_workspaces():
-                focus_workspace(path)
-            ok = orca_ok('terminal', 'switch', '--terminal', handle)
+            shown = path in known_workspaces() and focus_workspace(path)
+            # A chat agent has no terminal to switch to. Its workspace opens on the chat.
+            ok = orca_ok('terminal', 'switch', '--terminal', handle) if handle.startswith('term_') else shown
         self.reply(ok, b'That agent is not running any more.')
 
     def open_test_tab(self):

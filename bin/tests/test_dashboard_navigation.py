@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+from lib import orca
 from tests.test_phases import load_script
 
 
@@ -14,11 +15,14 @@ class DashboardNavigation(unittest.TestCase):
         self.url = 'http://localhost:9000'
         self.item = {'Item': 'cart', '_path': '/shop', '_human': {'url': self.url}}
         data = {'projects': [{'id': 'shop', 'items': [self.item]}]}
-        orca = mock.Mock()
-        orca.worktrees.return_value = [{'path': '/shop'}]
-        self.call = orca.call
-        self.call.return_value = {'terminals': [{'handle': 'agent'}], 'tabs': []}
-        self.enterContext(mock.patch.multiple(dashboard, orca=orca, data=lambda: (data, 0)))
+        self.data = data
+        self.agents = [{'kind': 'terminal', 'paneKey': 'tab:leaf', 'updatedAt': 2}]
+        self.call = self.enterContext(mock.patch.object(orca, 'call'))
+        self.call.return_value = {'terminals': [{'handle': 'shell', 'tabId': 'first', 'leafId': 'leaf'},
+                                                {'handle': 'agent', 'tabId': 'tab', 'leafId': 'leaf'}], 'tabs': []}
+        self.enterContext(mock.patch.object(orca, 'worktrees', return_value=[{'path': '/shop'}]))
+        self.enterContext(mock.patch.object(orca, 'workspace_agents', side_effect=lambda path: self.agents))
+        self.enterContext(mock.patch.multiple(dashboard, data=lambda: (data, 0)))
 
     def click(self, path):
         self.call.reset_mock()
@@ -26,7 +30,7 @@ class DashboardNavigation(unittest.TestCase):
         self.request.headers['X-Mission-Control'] = self.request.path.split('?')[0][1:]
         self.request.do_POST()
         self.assertTrue(self.request.reply.call_args.args[0])
-        self.assertIn(mock.call('terminal', 'switch', '--terminal', 'agent', timeout=30), self.call.call_args_list)
+        self.assertIn(mock.call('terminal', 'switch', '--terminal', 'agent'), self.call.call_args_list)
         return self.call.call_args.args
 
     def test_both_links_focus_the_preview_in_the_item_workspace(self):
@@ -44,6 +48,33 @@ class DashboardNavigation(unittest.TestCase):
     def test_workspace_without_running_preview_still_opens(self):
         self.item['_human']['up'] = False
         self.assertEqual(self.click('/open?path=/shop'), ('terminal', 'switch', '--terminal', 'agent'))
+
+    def open(self, path):
+        self.call.reset_mock()
+        self.request.path = path
+        self.request.headers['X-Mission-Control'] = path.split('?')[0][1:]
+        self.request.do_POST()
+        return self.request.reply.call_args.args[0], [c.args for c in self.call.call_args_list if c.args[1] != 'list']
+
+    def test_chat_agent_opens_its_workspace_and_never_a_shell(self):
+        self.item['_human'] = {}
+        self.data['projects'][0]['workers'] = [{'tab': 'structworker_1', 'path': '/shop'}]
+        shown = (True, [('worktree', 'activate', '--worktree', 'path:/shop')])
+        for agents in ([{'kind': 'chat', 'paneKey': 'chat:1', 'updatedAt': 3}, *self.agents], []):
+            self.agents = agents
+            self.assertEqual(self.open('/open?path=/shop'), shown)
+        self.assertEqual(self.open('/agent?terminal=structworker_1'), shown)
+
+    def test_finished_terminal_agent_is_still_reported(self):
+        self.data['projects'][0]['workers'] = [{'tab': 'term_1', 'path': '/shop'}]
+        answer = self.call.return_value
+
+        def call(*args, **_):
+            if args[-1] == 'term_1':
+                raise orca.OrcaError('gone')
+            return answer
+        self.call.side_effect = call
+        self.assertFalse(self.open('/agent?terminal=term_1')[0])
 
     def test_unknown_workspace_cannot_open_a_tab(self):
         self.request.path = '/open?path=/unknown'

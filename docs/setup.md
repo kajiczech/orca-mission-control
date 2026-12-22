@@ -30,6 +30,8 @@ To override a workflow step or the dispatcher, set `agent` in the relevant `[[st
 
 The panel checks its worker every 15 seconds. The worker starts a private collector and closes it on disconnect. Run `bin/watchdog --panel` in the home workspace to monitor the dispatcher without opening a web server. It labels cached data stale after 90 seconds and flags incomplete reads. Outside dry mode it also flags a missing watchdog timestamp or a check older than 10 minutes. The watchdog sleeps three minutes between passes and only wakes a verified, finished dispatcher with no active event waiter. Keep Orca running and the machine awake.
 
+**Open in Orca** and **Talk to** show the agent of the item. Orca has no command to select a chat tab, so for a chat they open its workspace on the tab that is in front there. To keep that tab the agent's, the autopilot closes the finished Setup tab and the unused first shell once per workspace, after an agent lives in it and nothing has run in its shells for two minutes. Shells you used or opened later stay.
+
 Usage caps need a compatible five-hour usage indicator. Workspace token accounting currently reads Claude Code session files only. Use time budgets for other providers.
 
 ## Where the rules live

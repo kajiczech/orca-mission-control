@@ -383,6 +383,43 @@ def free_item(t, project, item, pr, key):
     t.tell(f"{name}: PR {pr['state'].lower()}; autopilot freed the machine ({'; '.join(results)}).")
 
 
+# --- duty: finished setup tabs ----------------------------------------------------------------------------------
+
+SETUP_QUIET_S = 120
+
+
+def setup_tabs(t):
+    """Once per workspace: close the finished Setup tab and the untouched first shell, so the agent's tab is in front.
+    A shell with output, a running command or an agent stays, and so does every tab opened later."""
+    duty = 'setup_tabs'
+    for project, item in t.items():
+        with t.attempt(duty, project, item):
+            path = item['_path']
+            key = f'setup-tabs:{path}'
+            if not path or item['_phase']['phase'] == 'DONE' or t.is_done(key) or not orca.workspace_agents(path):
+                continue
+            shells = [x for x in orca.terminals(path) if not x.get('agentIdentity')]
+            close = [x for x in shells if x.get('title') == 'Setup' or blank(x)]
+            quiet = all(time.time() * 1000 - (x.get('lastOutputAt') or 0) >= SETUP_QUIET_S * 1000 for x in close)
+            if close and (not quiet or machine.idle_shells(path) != len(shells)):
+                t.note(project.id, item.get('Item'), duty, 'setup or another command still runs')
+                continue
+            if not t.apply:
+                if close:
+                    t.plan(project.id, item.get('Item'), duty, f'close {len(close)} finished setup tab(s)')
+                continue
+            for shell in close:
+                orca.close_tab(shell['handle'])
+            t.mark(key)
+            if close:
+                t.event(project.id, item.get('Item'), duty, 'close finished setup tabs', f'{len(close)} closed')
+
+
+def blank(term):
+    """Only a prompt on the screen: nobody has used this shell."""
+    return sum(bool(line.strip()) for line in orca.read_screen(term['handle'])) <= 1
+
+
 # --- duty 3: self-approve --------------------------------------------------------------------------------------
 
 def label_and_queue(t):
@@ -532,7 +569,7 @@ def usage_cap(t):
 # --- tick ------------------------------------------------------------------------------------------------------
 
 DUTIES = {'repair_phases': repair_phases, 'review_approved': review_approved, 'pr_closed': pr_closed,
-          'label_and_queue': label_and_queue, 'release': release, 'budget': budget, 'usage_cap': usage_cap}
+          'label_and_queue': label_and_queue, 'release': release, 'setup_tabs': setup_tabs, 'budget': budget, 'usage_cap': usage_cap}
 
 
 def send_tells(t):

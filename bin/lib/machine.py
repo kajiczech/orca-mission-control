@@ -162,6 +162,36 @@ def compose_down(project, volumes=False):
 
 
 AGENT_COMMANDS = ('claude', 'codex')
+SHELLS = ('zsh', 'bash', 'sh', 'fish')
+
+
+def idle_shells(path):
+    """How many terminals in this folder hold only a shell at its prompt, or None when any other one runs something.
+    Terminals of agents are left out. A shell that moved to another folder is not counted, so compare with Orca's list."""
+    ttys = {}
+    for line in proc.check(['ps', '-axo', 'pid=,tty=,comm='], timeout=15).splitlines():
+        pid, tty, command = line.split(None, 2)
+        if tty != '??' and os.path.basename(command) != 'login':  # macOS wraps each terminal shell in login
+            ttys.setdefault(tty, []).append((pid, os.path.basename(command).lstrip('-')))
+    pids = ','.join(pid for rows in ttys.values() for pid, _ in rows)
+    if not pids:
+        return 0
+    # lsof exits 1 when one process ended meanwhile; a missing folder only makes the count smaller.
+    folders, pid = {}, None
+    for line in proc.run(['lsof', '-a', '-d', 'cwd', '-p', pids, '-Fn'], timeout=15).stdout.splitlines():
+        if line.startswith('p'):
+            pid = line[1:]
+        elif line.startswith('n'):
+            folders[pid] = line[1:]
+    count = 0
+    for rows in ttys.values():
+        if not any(workspaces.inside(folders.get(pid, ''), path) for pid, _ in rows) \
+                or any(name in AGENT_COMMANDS for _, name in rows):
+            continue
+        if len(rows) > 1 or rows[0][1] not in SHELLS:
+            return None
+        count += 1
+    return count
 
 
 def agents_in(path):

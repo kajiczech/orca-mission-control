@@ -90,6 +90,21 @@ def workspace_agents(path=None):
     return data['agents']
 
 
+def show_workspace(path):
+    """Bring a workspace forward with its latest agent. Orca has no command to select a chat tab, so for a chat (or no
+    agent) open the workspace on its own current tab. Never put a plain shell in front of the agent."""
+    latest = max(workspace_agents(path), key=lambda a: a.get('updatedAt') or 0, default={})
+    pane = next((t['handle'] for t in terminals(path) if f"{t.get('tabId')}:{t.get('leafId')}" == latest.get('paneKey')), None)
+    if pane:
+        call('terminal', 'switch', '--terminal', pane)
+    else:
+        call('worktree', 'activate', '--worktree', f'path:{path}')
+
+
+def close_tab(handle):
+    return call('terminal', 'close', '--terminal', handle, '--tab')
+
+
 def terminal_agent_state(term):
     """Match the exact terminal pane. A title, prompt or last line cannot identify a running agent."""
     if not all(term.get(key) for key in ('connected', 'agentIdentity', 'worktreePath', 'tabId', 'leafId')):
