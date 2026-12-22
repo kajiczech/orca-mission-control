@@ -68,7 +68,7 @@ class DirectUpdates(unittest.TestCase):
 
     def test_a_gate_that_no_reader_knows_changes_nothing(self):
         before = self.board.read_text()
-        for args in (['--gate', 'REVIEW=ACCEPT', '--head', 'a'], ['--gate', 'REVIEW=PASS'], ['--gate', 'AUDIT=SKIP'],
+        for args in (['--gate', 'REVIEW=ACCEPT', '--head', 'a'], ['--gate', 'REVIEW=PASS'], ['--gate', 'AUDIT=SKIP'], ['--gate', 'SHIP_CHECK=TODO'],
                      ['--link', 'http://x'], ['--head', 'a']):
             with self.assertRaises(SystemExit):
                 self.update(*args)

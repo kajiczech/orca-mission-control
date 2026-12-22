@@ -56,8 +56,8 @@ def gate_row(parser, args, item, gates, now):
         parser.error(f"--gate is STEP={'|'.join(projects.VERDICTS)}")
     if step == 'REVIEW' and not args.head:
         parser.error('A REVIEW gate needs --head: autopilot ships only the commit that was reviewed.')
-    if verdict == 'SKIP' and not args.note:
-        parser.error('A SKIP needs its reason in --note.')
+    if not args.note and (verdict == 'SKIP' or (step, verdict) == ('SHIP_CHECK', 'TODO')):
+        parser.error(f'{args.gate} needs its reason in --note.')
     pin = config.load().step(step)
     if verdict == 'PASS' and critics.pinned(pin) and (why := critics.problem(pin, workspace(parser, item))):
         parser.error(f'{why}. {critics.instruction(pin)}')

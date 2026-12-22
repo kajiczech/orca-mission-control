@@ -30,7 +30,7 @@ One JSON line after every gate result. Append only: never edit or delete old lin
 `{"item": "<item>", "step": "<STEP>", "round": <n>, "verdict": "PASS|FAIL|SKIP|TODO", "time": "YYYY-MM-DD HH:MM", "report": "plans/<file>.md", "head": "<sha>"}`
 
 - `step`: a flow phase with a gate (`PLAN_REVIEW`, `SIGNOFF`, `OWNER_TRY`, `AUDIT`, `REVIEW`, `MANUAL_TEST`, `SHEPHERD`, ...) or an added step id.
-- `verdict`: FAIL = the gate sent the item back (REVISE, REJECT, a BLOCKER or SHOULD finding, a failed test, red CI that needs a code fix); PASS = it moved on; SKIP = not run; TODO = an added step that has not run yet.
+- `verdict`: FAIL = the gate sent the item back (REVISE, REJECT, a BLOCKER or SHOULD finding, a failed test, red CI that needs a code fix); PASS = it moved on; SKIP = not run; TODO = an added step that has not run yet, or a ship check that nobody could finish (shipping.md).
 - `head`: the full commit sha that the gate checked. Required on every REVIEW line; autopilot adds the self-approve label (approval mode `BOT_THEN_LABEL`) only when the PR head equals the `head` of the item's last REVIEW PASS line. Add it to AUDIT and MANUAL_TEST lines too.
 - A skip: `"verdict": "SKIP", "reason": "<why, a few words>"`, written when the handling decides to skip it, also ahead of time. The stepper shows it dashed, "skipped", with the reason on hover.
 - An added step: an upper-case id, with `"after": "<step id it follows>"` and `"label": "<2-3 words>"` on its first line (verdict `TODO`). Set the board Phase to that id while it runs. The stepper shows it in place, for that item only.

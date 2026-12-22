@@ -58,5 +58,6 @@ With the releases area on, autopilot tracks the deploy of the merge commit throu
 - The dispatcher starts one read-only worker in the home workspace. It checks that the merged change is live (deploy runs green, the app answers) and repeats the core click path in an Orca tab of the home workspace.
 - Production access is READ-ONLY. Never roll back, re-sync, restart or apply by hand: rollbacks go through the Releases tab, which the owner clicks.
 - A failure → tell the owner with the rollback options.
+- It cannot finish, because the rest needs a login, a log or a database read that no agent has → record it with `bin/mc-update <P> <item> --gate SHIP_CHECK=TODO --note "<what is missing>" --waiting "<what is missing>"`. The item stays open and the watchdog stops reminding you. When the missing part is there, check again and record the result.
 - On success: mark the row DONE and set the issues `DONE` through the tracker handler. A bug item then waits for its 24-hour check (bugs.md).
 - Then notify the owner (owner.md, Notifications).

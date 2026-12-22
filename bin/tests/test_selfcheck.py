@@ -94,6 +94,10 @@ class BoardAgainstReality(unittest.TestCase):
         self.assertEqual(keys(found), [])
         pull['release']['state'] = 'released'
         self.assertEqual(keys(found), ['released'])
+        for verdict, expected in (('TODO', []), ('FAIL', ['released'])):
+            found['projects'][0]['items'][0]['_gates'] = projects.gate_summary(
+                [{'item': 'a', 'step': 'SHIP_CHECK', 'verdict': verdict}], 'a')
+            self.assertEqual(keys(found), expected, verdict)
 
     def test_no_text_changes_by_itself(self):
         found = {'projects': [], 'needs': [{'id': 'ask:1', 'kind': 'ask', 'text': 'Pick', 'since': '2026-03-01 10:00'}]}

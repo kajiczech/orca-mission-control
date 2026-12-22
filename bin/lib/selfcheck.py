@@ -85,6 +85,11 @@ def intake_findings(project, now):
                                       '(reference/reviews.md), log one line per tick'}
 
 
+def unverifiable(item):
+    """The ship check ran, but the rest needs something that no agent has, for example a login. A reminder cannot help."""
+    return ((item.get('_gates') or {}).get('SHIP_CHECK') or {}).get('last') == 'TODO'
+
+
 def project_findings(project):
     pid, out = project['id'], {}
     if not project.get('tracker_project') and not quick.is_quick(pid):
@@ -94,11 +99,12 @@ def project_findings(project):
             f"{pid}/{name} has lines with an unknown shape, so the dashboard and autopilot ignore them (items: {', '.join(items)}). "
             'Record the newest result of each item again with bin/mc-update: its next correct line ends this message'
             "; tell its item agent to use only bin/mc-update --gate")
-    live = [str(item.get('Item')) for item in project['items'] if not is_done(item) and (prs := pull_requests(project, item))
-            and all((pr.get('release') or {}).get('state') == 'released' for pr in prs)]
+    live = [str(item.get('Item')) for item in project['items'] if not is_done(item) and not unverifiable(item)
+            and (prs := pull_requests(project, item)) and all((pr.get('release') or {}).get('state') == 'released' for pr in prs)]
     if live:
         out[f'released:{pid}'] = (f"released, but not DONE on the board of {pid}: {', '.join(live)}. Do the ship check of each one, "
-                                  'record its SHIP_CHECK gate and set it DONE; ask the owner only when a check fails')
+                                  'record its SHIP_CHECK gate and set it DONE; ask the owner only when a check fails. A check that you '
+                                  'cannot finish gets SHIP_CHECK=TODO with what is missing in --note: that ends this message')
     if project.get('issues') is None or not all(map(is_done, project['items'])):
         return out
     unended = [i for i in project['issues'] if i['state'] not in ENDED]
