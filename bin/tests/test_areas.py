@@ -69,10 +69,10 @@ class Call(unittest.TestCase):
         self.assertEqual(areas.call('tracker', 'issues', 'P', home=home)[0]['key'], 'SHOP-1')
 
     def test_adapter_gets_settings_and_repo(self):
-        home = make_home(adapter_body='print(json.dumps({"key_pattern": os.environ["MC_REPO"], "issue_url": os.environ["MC_SETTINGS"]}))')
+        home = make_home(adapter_body='print(json.dumps({"key_pattern": "x", "issue_url": [os.environ["MC_REPO"], os.environ["MC_SETTINGS"]]}))')
         found = areas.call('tracker', 'describe', home=home, repo_id='shop')
-        self.assertEqual(json.loads(found['key_pattern'])['github'], 'acme/shop')
-        self.assertEqual(json.loads(found['issue_url']), {})
+        repo, settings = map(json.loads, found['issue_url'])
+        self.assertEqual((repo['github'], settings), ('acme/shop', {}))
 
     def test_local_adapter_can_delegate_to_a_shipped_handler(self):
         home = make_home(adapter_body='shipped = os.path.join(os.environ["MC_PLUGIN"], "skills", "tracker-files", "adapter")\n'
@@ -124,6 +124,11 @@ class Call(unittest.TestCase):
             areas.call('tracker', 'set-status', 'SHOP-1', 'DONE', home=home)
         rows = [json.loads(line) for line in open(os.path.join(home, 'actions.jsonl'))]
         self.assertEqual([(r['exit_code'], r['undo']) for r in rows], [(4, '')])
+
+    def test_a_key_pattern_that_does_not_compile_is_refused(self):
+        body = 'print(json.dumps({"key_pattern": "[", "issue_url": "u"}))'
+        with self.assertRaisesRegex(areas.AreaUnavailable, 'key_pattern'):
+            areas.call('tracker', 'describe', home=make_home(adapter_body='import json; ' + body))
 
     def test_a_backlog_issue_is_a_valid_state(self):
         home = make_home(adapter_body=ISSUES.replace('TODO', 'BACKLOG'))

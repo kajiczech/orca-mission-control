@@ -1,7 +1,7 @@
-import { dashboardRequest, isButtonAction, trackerHosts } from './board'
+import { dashboardRequest, isAction, trackerHosts } from './board'
 import { showLink } from './browser'
 import type { Action } from './protocol'
-import { check, home, prepareDesk, startAutomation, type State } from './runtime'
+import { home, prepareDesk, setupState, startAutomation, type State } from './runtime'
 import { startPipe } from './pipe'
 import type { OrcaWorkerApi } from 'orca/worker'
 
@@ -22,51 +22,50 @@ export async function workspace(api: OrcaWorkerApi) {
 // An agent can rename its tab. Remember the terminal itself across panel and worker restarts.
 export async function frontDesk(api: OrcaWorkerApi, target: LocalTarget, setup: boolean, prepare = prepareDesk) {
   const saved = await api.storage.get('frontDesk')
-  // Old sessions were permanently dry. Preserve their transcripts and replace them on the next desk request.
-  if (saved && typeof saved === 'object' && !Array.isArray(saved) && saved.home === home &&
-      (setup || saved.followsWatchdog === true)) {
+  if (saved && typeof saved === 'object' && !Array.isArray(saved) && saved.home === home) {
     const previous = target.rows.find(w => w.id === saved.workspaceId)
     if (!previous && target.truncated) throw Error('Incomplete workspace list')
     if (previous) {
       const list = await api.host.call('terminal.list', { workspaceId: previous.id })
       const terminal = list.terminals.find(t => t.id === saved.terminalId)
-      if (terminal) return { terminalId: terminal.id, workspace: previous }
+      if (terminal) return terminal.id
       if (list.truncated) throw Error('Incomplete terminal list')
     }
   }
 
-  const workspaceId = target.id
-  const list = await api.host.call('terminal.list', { workspaceId })
+  const list = await api.host.call('terminal.list', { workspaceId: target.id })
   const desks = list.terminals.filter(t => t.title === deskTitle)
   if (desks.length > 1 || list.truncated) throw Error('Cannot identify the front desk uniquely')
-  let terminalId = setup ? desks[0]?.id : undefined
-  const followsWatchdog = !terminalId
-  if (!terminalId) {
-    const { agent, prompt } = await prepare(setup, target.candidate)
-    const result = await api.host.call('agent.launch', { workspaceId, agent, prompt })
-    terminalId = result.terminalId
-  }
-  await api.storage.set('frontDesk', { home, workspaceId, terminalId, followsWatchdog })
-  return { terminalId, workspace: target }
+  const terminalId = desks[0]?.id ?? await launchDesk(api, target, setup, prepare)
+  await api.storage.set('frontDesk', { home, workspaceId: target.id, terminalId })
+  return terminalId
 }
 
-export async function open(api: OrcaWorkerApi, action: Action, inspect = check, prepare = prepareDesk,
+async function launchDesk(api: OrcaWorkerApi, target: LocalTarget, setup: boolean, prepare: typeof prepareDesk) {
+  const { agent, prompt } = await prepare(setup, target.candidate)
+  const { terminalId } = await api.host.call('agent.launch', { workspaceId: target.id, agent, prompt })
+  return terminalId
+}
+
+export async function open(api: OrcaWorkerApi, action: Action, inspect = setupState, prepare = prepareDesk,
                            trackers: string[] = []) {
   const target = await workspace(api)
   const setup = action.kind === 'setup'
   const state = await inspect(setup, target.candidate)
   if (!setup && state.state !== 'ready') return 'Finish Setup first.'
-  if (action.kind === 'link' && state.state === 'ready')
-    return showLink(target.path, action.url, undefined, state.port, trackers)
+  if (action.kind === 'link' && state.state === 'ready') {
+    await showLink({ workspace: target.path, url: action.url, dashboardPort: state.port, trackers })
+    return ''
+  }
   if (!setup && action.kind !== 'desk') throw Error('Unsupported action')
-  const { terminalId } = await frontDesk(api, target, setup, prepare)
+  const terminalId = await frontDesk(api, target, setup, prepare)
   const { focused } = await api.host.call('terminal.focus', { terminalId })
   return focused ? '' : 'Front Desk is open. Select the agent’s terminal to continue.'
 }
 
 export default function activate(api: OrcaWorkerApi) {
   api.panels.handle('status', async () => {
-    const result = await check()
+    const result = await setupState()
     return { state: result.state, activation: result.state === 'ready' ? result.activation : null }
   })
   api.panels.handle('startAutomation', ({ revision }) => startAutomation(revision))
@@ -75,12 +74,12 @@ export default function activate(api: OrcaWorkerApi) {
   let current: Ready | undefined
   let trackers: string[] = []
   api.panels.handle('dashboard.request', async (request) => {
-    const write = request.body !== undefined || isButtonAction(request.path)
+    const write = isAction(request.path)
     if (write && busy) return { status: 409, text: 'An action is already running.' }
     if (write) busy = true
     try {
       if (!current || request.path === '/api' || write) {
-        const state = await check()
+        const state = await setupState()
         current = state.state === 'ready' ? state : undefined
       }
       if (!current) return { status: 428, text: 'Setup required' }
@@ -105,7 +104,7 @@ export default function activate(api: OrcaWorkerApi) {
     if (opening) return 'Another workspace is opening.'
     opening = true
     try {
-      return await open(api, action, check, prepareDesk, trackers)
+      return await open(api, action, setupState, prepareDesk, trackers)
     } finally {
       opening = false
     }

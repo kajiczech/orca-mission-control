@@ -78,5 +78,4 @@ def needs_owner(parsed):
 def table():
     """The table as the dashboard page reads it (/api `phase_table`)."""
     t = current()
-    return {'order': t.order, 'side': SIDE, 'aliases': t.aliases, 'side_aliases': t.side_aliases,
-            'steps': [{'name': n, 'driver': t.drivers[n]} for n in t.order]}
+    return {'order': t.order, 'steps': [{'name': n, 'driver': t.drivers[n]} for n in t.order]}

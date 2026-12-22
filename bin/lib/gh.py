@@ -1,5 +1,6 @@
 """GitHub reads through the gh CLI. Every call raises GhError on failure; callers decide what a failure means."""
 import base64
+import functools
 from datetime import datetime, timedelta
 import json
 import re
@@ -150,6 +151,12 @@ def deploy_pattern(settings):
     return re.compile(settings.get('deploy_run_pattern') or r'deploy|release', re.I)
 
 
+@functools.lru_cache(maxsize=4096)
+def contains(sha, commit, repo):
+    """True when the commit's history has sha in it. Two commits never change, so the answer is kept."""
+    return api(repo_path(f'compare/{sha}...{commit}', repo))['status'] in ('ahead', 'identical')
+
+
 def later_deploy_runs(merge_sha, repo, base, settings):
     """A merge queue pushes several commits at once, so the deploy often runs on a later base-branch commit."""
     date = api(repo_path(f'commits/{merge_sha}', repo))['commit']['committer']['date']
@@ -165,12 +172,9 @@ def later_deploy_runs(merge_sha, repo, base, settings):
         raise GhError('Incomplete deployment history')
     pattern = deploy_pattern(settings)
     candidates = [r for r in runs if pattern.search(r['name'])]
-    found, contains = [], {}
+    found = []
     for run in sorted(candidates, key=lambda r: r['created_at']):
-        sha = run['head_sha']
-        if sha not in contains:
-            contains[sha] = api(repo_path(f'compare/{merge_sha}...{sha}', repo))['status'] in ('ahead', 'identical')
-        if contains[sha]:
+        if contains(merge_sha, run['head_sha'], repo):
             found.append(run)
             if len({r['head_sha'] for r in found}) > 1:
                 found.pop()
@@ -246,12 +250,9 @@ def superseded(run, merge_sha, repo, base):
     try:
         later = api(repo_path(f"actions/workflows/{run['workflow_id']}/runs?branch={base}&status=success"
                               f"&created=>{run['created_at']}&per_page=5", repo))['workflow_runs']
-        for other in later:
-            if api(repo_path(f"compare/{merge_sha}...{other['head_sha']}", repo)).get('status') in ('ahead', 'identical'):
-                return True
+        return any(contains(merge_sha, other['head_sha'], repo) for other in later)
     except (GhError, KeyError, TypeError):
         return False
-    return False
 
 
 def release_from_runs(runs, pr, settings):

@@ -1,12 +1,11 @@
 """Both dashboard surfaces share the same activity and request semantics."""
 import io
 import json
-import runpy
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from lib import collect, needs
+from lib import collect, needs, orca
+from tests.test_phases import load_script
 
 
 class Activity(unittest.TestCase):
@@ -39,38 +38,40 @@ class Activity(unittest.TestCase):
 
 class Answer(unittest.TestCase):
     def setUp(self):
-        cls = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'dashboard'))['Handler']
-        self.handler = cls.__new__(cls)
-        self.handler.send_response = mock.Mock()
-        self.handler.send_error = mock.Mock()
-        self.handler.send_header = self.handler.end_headers = mock.Mock()
-        self.handler.wfile = io.BytesIO()
-        self.handler.record_resolved = mock.Mock(return_value=True)
-        self.payload = {'projects': [{'workers':[{'tab':'worker'}]}],
-                        'needs':[{'project':'SHOP','ids':['id'],'revision':'current','agent':'worker','text':'Decision'}]}
-        self.lib = cls.answer_need.__globals__
-        self.lib['_cache']['data'] = self.payload
-        self.send = mock.Mock(return_value=True)
-        config = mock.Mock()
-        config.dispatcher_handle.return_value = 'dispatcher'
-        self.enterContext(mock.patch.dict(cls.answer_need.__globals__, config=config, orca_ok=self.send,
-                                          data=lambda: (self.payload, 1)))
+        module = load_script('dashboard')
+        self.module = module
+        self.handler = module.Handler.__new__(module.Handler)
+        self.handler.text = mock.Mock()
+        self.handler.record_resolved = mock.Mock()
+        self.payload = {'projects': [], 'needs': [{'project': 'SHOP', 'ids': ['id'], 'revision': 'current',
+                                                   'agent': 'worker', 'text': 'Decision'}]}
+        module._cache['data'] = self.payload
+        self.enterContext(mock.patch.object(module, 'data', return_value=(self.payload, 1)))
+        self.enterContext(mock.patch.object(module.config, 'dispatcher_handle', return_value='dispatcher'))
+        self.enterContext(mock.patch.object(orca, 'dispatcher_target', return_value='dispatcher'))
+        self.target = self.enterContext(mock.patch.object(orca, 'agent_target', side_effect=lambda handle: handle))
+        self.send = self.enterContext(mock.patch.object(orca, 'send'))
+
+    def code(self):
+        return self.handler.text.call_args.args[0]
 
     def answer(self, mode, note, key='id'):
-        data = json.dumps(dict(ids=key if isinstance(key, list) else [key], project='SHOP', note=note, revision='current', agent='foreign', line='spoof')).encode()
+        data = json.dumps(dict(ids=key if isinstance(key, list) else [key], project='SHOP', note=note,
+                               revision='current', agent='foreign', line='spoof')).encode()
         self.handler.rfile = io.BytesIO(data)
-        self.handler.headers = {'X-Mission-Control':mode, 'Host':'127.0.0.1:8765', 'Content-Length':str(len(data))}
-        self.handler.answer_need(mode)
+        self.handler.headers = {'Content-Length': str(len(data))}
+        self.handler.path = '/' + mode
+        self.handler.answer_need()
 
     def test_reply_clears_the_request_without_claiming_the_work_is_done(self):
         self.answer('respond', 'Can you check this first?')
         self.handler.record_resolved.assert_called_once_with('SHOP', ['id'], 'Can you check this first?', 'respond')
-        self.handler.send_response.assert_called_once_with(200)
+        self.assertEqual(self.code(), 200)
         self.assertFalse(self.payload['needs'])
         self.assertEqual(self.send.call_count, 2)
         for args, _ in self.send.call_args_list:
-            self.assertIn('new request', args[-2])
-            self.assertNotIn('RESOLVED', args[-2])
+            self.assertIn('new request', args[1])
+            self.assertNotIn('RESOLVED', args[1])
         self.answer('respond', 'duplicate')
         self.assertEqual(self.send.call_count, 2)
 
@@ -78,22 +79,32 @@ class Answer(unittest.TestCase):
         self.payload['needs'][0]['revision'] = 'updated'
         self.answer('respond', 'Stale')
         self.send.assert_not_called()
-        self.handler.send_error.assert_called_once()
+        self.assertEqual(self.code(), 409)
+
+    def test_text_never_goes_to_a_terminal_without_an_agent(self):
+        self.target.side_effect = orca.OrcaError
+        self.answer('respond', 'Please continue')
+        [call] = self.send.call_args_list
+        self.assertEqual(call.args[0], 'dispatcher')
+        self.assertIn('Route it to the right agent.', call.args[1])
+
+    def test_dispatcher_hears_when_the_agent_may_have_the_reply(self):
+        self.send.side_effect = [orca.OrcaError, None]
+        self.answer('respond', 'Please continue')
+        self.assertIn('may have this already', self.send.call_args.args[1])
 
     def test_dispatcher_delivery_alone_is_enough(self):
-        self.send.side_effect = [False, True]
+        self.send.side_effect = [orca.Refused, None]
         self.answer('respond', 'Please try again')
         self.handler.record_resolved.assert_called_once()
         self.assertFalse(self.payload['needs'])
 
     def test_grouped_reply_closes_only_the_current_round(self):
-        lib = self.lib
         rows = []
-        lib['config'].PROJECTS = '/example'
         del self.handler.record_resolved
         self.payload['needs'][0].update(ids=['id', 'phase:1'])
-        with mock.patch.object(lib['projects'], 'all_projects', return_value=[]), \
-             mock.patch.object(lib['projects'], 'append_jsonl', side_effect=lambda _, row: rows.append(row)):
+        with mock.patch.object(self.module.projects, 'all_projects', return_value=[]), \
+             mock.patch.object(self.module.projects, 'append_jsonl', side_effect=lambda _, row: rows.append(row)):
             self.answer('respond', 'Please adjust', ['id', 'phase:1'])
         self.assertEqual(needs.resolved_ids(rows), {'id', 'phase:1'})
         self.assertTrue(all(r['action'] == 'respond' and r['note'] == 'Please adjust' for r in rows))
@@ -107,20 +118,21 @@ class Answer(unittest.TestCase):
         self.handler.record_resolved.assert_not_called()
 
     def test_failed_delivery_does_not_close(self):
-        self.send.return_value = False
-        self.answer('respond','Hello')
-        self.handler.send_response.assert_called_once_with(503)
+        for failure, code in [(orca.Refused, 409), (orca.OrcaError, 503)]:
+            self.send.side_effect = failure
+            self.answer('respond', 'Hello')
+            self.assertEqual(self.code(), code)
         self.handler.record_resolved.assert_not_called()
         self.assertTrue(self.payload['needs'])
 
     def test_refresh_in_flight_cannot_restore_an_answered_request(self):
         stale = {'needs': [{'ids': ['id'], 'project': 'SHOP'}, {'ids': ['next'], 'project': 'SHOP'}]}
         self.answer('respond', 'Try again')
-        self.lib['remove_closed'](stale)
+        self.module.remove_closed(stale)
         self.assertEqual(stale['needs'], [{'ids': ['next'], 'project': 'SHOP'}])
 
     def test_offline_resolution_only_succeeds_without_a_note(self):
-        self.send.return_value = False
+        self.send.side_effect = orca.Refused
         self.answer('resolve', 'Tell the dispatcher')
         self.handler.record_resolved.assert_not_called()
         self.assertTrue(self.payload['needs'])

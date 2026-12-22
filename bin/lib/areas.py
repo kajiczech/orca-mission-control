@@ -84,6 +84,10 @@ def validate(area, command, data):
     elif area == 'tracker' and command == 'describe':
         if not isinstance(data, dict) or not {'key_pattern', 'issue_url'} <= set(data):
             bad('describe must give key_pattern and issue_url')
+        try:
+            re.compile(data['key_pattern'])
+        except (re.error, TypeError) as error:
+            bad(f'key_pattern is no regular expression: {error}')
     elif area == 'approval' and command == 'verdict':
         if not isinstance(data, dict) or data.get('state') not in VERDICTS:
             bad(f"state must be one of {', '.join(VERDICTS)}")

@@ -49,7 +49,7 @@ class Phases(unittest.TestCase):
         self.assertEqual((parsed['side'], parsed['unknown']), ('SIGNOFF_OWNER', None))
         self.assertTrue(phases.needs_owner(parsed))
         self.assertEqual(phases.parse('APPROVAL BLOCKED_OPS')['side'], 'BLOCKED_APPROVAL')
-        self.assertEqual(phases.table()['side_aliases'], {'SIGNOFF_ALICE': 'SIGNOFF_OWNER', 'BLOCKED_OPS': 'BLOCKED_APPROVAL'})
+        self.assertEqual(phases.current().side_aliases, {'SIGNOFF_ALICE': 'SIGNOFF_OWNER', 'BLOCKED_OPS': 'BLOCKED_APPROVAL'})
 
     def test_unknown_phase_is_kept_and_flagged(self):
         parsed = phases.parse('LEGAL_CHECK waiting')

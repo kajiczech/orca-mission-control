@@ -1,12 +1,10 @@
 import { onboard, offerAutomation } from './setup'
 import { mount } from './dashboard.generated.js'
 import { button, div, el } from './dom'
-import { origin, type Action, type Request } from './protocol'
+import { actionTimeout, type Action, type Request } from './protocol'
 
-const dashboard = window as Window & { lastData?: { _revisions?: Record<string, string> } }
 const bridge = window.orca.plugin
-const request = (input: Request) =>
-  bridge.request('dashboard.request', input, { timeoutMs: input.path === '/freeports' ? 310000 : 95000 })
+const request = (input: Request) => bridge.request('dashboard.request', input, { timeoutMs: actionTimeout + 10000 })
 const storage = (() => {
   try {
     return window.localStorage
@@ -19,25 +17,20 @@ const storage = (() => {
   }
 })()
 const location = {
-  origin,
   get hash() {
     return ''
   },
   set hash(id: string) {
     storage.setItem('project', decodeURIComponent(id.replace(/^#/, '')))
-    redraw()
+    app.redraw()
   },
 }
-function redraw() {
-  const data = dashboard.lastData
-  if (data) app.redraw()
-}
-
 const style = el(
   'style',
   '',
   `
-dialog{padding:18px;border:1px solid var(--edge);background:var(--card);color:var(--fg);border-radius:12px;width:min(92vw,640px);max-height:90vh}
+dialog{padding:18px;border:1px solid var(--edge);background:var(--card);color:var(--fg);border-radius:12px;
+  width:min(92vw,640px);max-height:90vh}
 dialog::backdrop{background:#080a0fbb}
 dialog .body{white-space:pre-wrap;overflow:auto;max-height:68vh;font-size:13px;margin:12px 0}
 dialog .guide{max-height:72vh;overflow:auto;margin-top:12px}
@@ -70,16 +63,7 @@ function modal(title: string, content: HTMLElement, action?: string) {
   })
 }
 const alert = (message: string) => modal('Mission Control', div('body', message))
-const confirm = (message: string) =>
-  modal(
-    'Confirm action',
-    div('body', message),
-    message.startsWith('Approve')
-      ? 'Approve on GitHub'
-      : message.startsWith('Roll back')
-        ? 'Start rollback'
-        : 'Release to production',
-  )
+const confirm = (message: string, action: string) => modal('Confirm action', div('body', message), action)
 
 async function open(action: Action) {
   try {
@@ -91,13 +75,6 @@ async function open(action: Action) {
       : 'Orca could not open this selection. Check your workspace and try again.')
   }
 }
-function revision(path: string, body: string) {
-  const tags = dashboard.lastData?._revisions || {}
-  const input = JSON.parse(body)
-  if (input.ids) return tags['need:' + JSON.stringify(input.ids)]
-  if (input.app) return tags['app:' + input.repo + '/' + input.app]
-  return tags['review:' + new URL(path, origin).searchParams.get('item')]
-}
 
 let reading = false
 async function api(path: string, init?: RequestInit) {
@@ -105,7 +82,7 @@ async function api(path: string, init?: RequestInit) {
   const read = path === '/api'
   if (read) reading = true
   try {
-    const result = await request(body ? { path, body, revision: revision(path, body) } : { path })
+    const result = await request(body ? { path, body } : { path })
     if (read && result.status === 428) {
       window.location.reload()
       throw Error('Setup required')
@@ -132,7 +109,7 @@ function start() {
     alert,
     interval: (refresh: () => void, ms: number) =>
       setInterval(() => {
-        if (!reading && !document.querySelector('dialog[open],#lightbox.on,.rstate.wait,.astate .spin'))
+        if (!reading && !document.querySelector('dialog[open],#lightbox.on'))
           void refresh()
       }, ms),
   })
@@ -149,18 +126,6 @@ void onboard(
   },
 )
 
-// Only the dashboard's fixed local routes are forwarded to the worker.
-document.addEventListener('click', async (e) => {
-  if ((e.target as Element).closest('[data-cleanup]')) {
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (await modal('Free stale ports', div('body', 'Stop the stale development servers listed here?'), 'Free ports')) {
-      const result = await request({path: '/freeports'}).catch(() => null)
-      await alert(result?.text || 'Could not confirm cleanup.')
-    }
-    return
-  }
-}, true)
 async function links(e: MouseEvent) {
   const a = (e.target as Element).closest('a')
   if (!a || e.defaultPrevented) return
@@ -176,8 +141,6 @@ async function links(e: MouseEvent) {
       const content = div('guide')
       content.innerHTML = app.renderMarkdown(md.text)
       await modal('Plan and review', content)
-    } else if (href.startsWith(origin + '/open?')) {
-      await api(href.slice(origin.length))
     } else await open({ kind: 'link', url: href })
   } catch {
     await alert('This selection is unavailable. Refresh and try again.')

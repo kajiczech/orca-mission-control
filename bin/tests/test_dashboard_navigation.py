@@ -86,14 +86,12 @@ class DashboardNavigation(unittest.TestCase):
     def test_navigation_requires_same_origin_post_with_action_header(self):
         for route in ('open', 'agent', 'sim', 'testtab'):
             self.request.path = f'/{route}?path=/shop'
-            self.request.send_response = mock.Mock()
-            self.request.end_headers = mock.Mock()
+            self.request.text = mock.Mock()
             self.request.do_GET()
-            self.request.send_response.assert_called_with(404)
             self.request.headers = {'Host': 'localhost'}
             self.request.do_POST()
             self.request.headers.update({'X-Mission-Control': route, 'Origin': 'https://other.invalid'})
             self.request.do_POST()
-            self.assertEqual(self.request.send_response.call_args_list, [mock.call(404)] * 3)
+            self.assertEqual(self.request.text.call_args_list, [mock.call(404, 'Not found.')] * 3)
             self.request.reply.assert_not_called()
             self.call.assert_not_called()

@@ -29,6 +29,9 @@ class DeployRuns(unittest.TestCase):
 
 
 class Superseded(unittest.TestCase):
+    def setUp(self):
+        gh.contains.cache_clear()
+
     def check(self, later, **run):
         with patch.object(gh, 'api', side_effect=[{'workflow_runs': later}, {'status': 'ahead'}]):
             return gh.superseded({'workflow_id': 1, 'created_at': '2026-03-01T09:00:00Z', **run}, 'merged', 'o/r', 'main')
@@ -46,6 +49,9 @@ class Superseded(unittest.TestCase):
 
 
 class MergeQueueHistory(unittest.TestCase):
+    def setUp(self):
+        gh.contains.cache_clear()
+
     def test_uses_earliest_containing_batch_across_pages(self):
         def batch(name, hour):
             return {'name': 'deploy', 'head_sha': name, 'created_at': f'2026-03-01T{hour}:30:00Z'}
