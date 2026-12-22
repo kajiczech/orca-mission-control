@@ -1,9 +1,0 @@
-# Orca community release
-
-The repository root contains both the Claude Code plugin and the Orca manifest. The Orca ID is `mission-control`. Orca derives the publisher from the repository owner. A local development copy appears as `local.mission-control`. The current release candidate is for macOS.
-
-1. Run `python3 bin/run-tests`, then `npm ci --ignore-scripts` and `npm run check`. Review the generated diffs. The two generated JavaScript modules must ship with the exact source changes. The worker receives only the runtime files selected by `orca/build.mjs`.
-2. From a clean source checkout without development dependencies, run `orca plugin validate . --json` and `orca plugin inspect . --json`. Review the manifest, permissions, icon and sample cover. Never include a real board, token, personal config or screenshot of a private workspace.
-3. In a separate test account, exercise Setup, resume, worker reconnect and a dry tick with each supported terminal agent as the Orca default. Check an existing setup and two repos using different approval modes. Confirm no second dispatcher starts. Keep live approvals, deployments and messages out of testing.
-4. For a public release, follow [Orca’s publishing instructions](https://orca.dev/docs/plugins/publish) and [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md). Use a public GitHub repository, a version tag matching the manifest, and the `orca-plugin` repository topic. Do this only after release approval. Verify the listing and the clean install from the tag.
-5. For a separate, manually managed catalog, run `orca plugin release-entry . --json` against the actual committed release. The entry pins that commit and its content hash. Never use a rehearsal commit or an uncommitted build as a release entry.
