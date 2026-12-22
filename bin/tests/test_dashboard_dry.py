@@ -169,6 +169,10 @@ class Guards(unittest.TestCase):
                 self.assertNotIn('<script>', page)
             self.assertIn('&lt;b&gt;source&lt;/b&gt; &amp; &quot;quotes&quot;', page)
 
+    def test_the_page_can_load_every_ui_module(self):
+        modules = {f'/ui/{path.name}' for path in (Path(self.dashboard.__file__).parent / 'ui').glob('*.js')}
+        self.assertEqual(modules, {path for path in self.dashboard.SCRIPTS if path.startswith('/ui/')})
+
     def test_script_sources_are_local_and_static_routes_are_allowlisted(self):
         fake = FakeHandler(self.dashboard, '/')
         fake.handler.send_header = mock.Mock()

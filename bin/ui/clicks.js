@@ -1,6 +1,14 @@
 import { esc } from './markdown.js'
 import { SPIN } from './text.js'
 
+// Listen on the document, because a refresh rebuilds the cards.
+export function onClick(selector, handle){
+  document.addEventListener('click', e => {
+    const target = e.target.closest(selector);
+    if (target && !target.disabled) handle(target, e);
+  });
+}
+
 export function createClicks({fetch, redraw}) {
   const post = (path, body) => fetch(path, {method: 'POST', body: body && JSON.stringify(body),
     headers: {'Content-Type': 'application/json', 'X-Mission-Control': path.slice(1).split('?')[0]}});
@@ -12,8 +20,8 @@ export function createClicks({fetch, redraw}) {
     redraw();
     let result;
     try {
-      const r = await post(path, body);
-      result = {text: await r.text(), ok: r.ok};
+      const response = await post(path, body);
+      result = {text: await response.text(), ok: response.ok};
     } catch {
       result = {text: 'Could not confirm the result. Check it before you try again.'};
     }
@@ -21,10 +29,13 @@ export function createClicks({fetch, redraw}) {
     redraw();
     return result;
   }
+  const busy = key => !!results.get(key)?.busy;
+  const succeeded = key => !!results.get(key)?.ok;
   function resultState(key){
-    const r = results.get(key);
-    if (!r) return '';
-    return `<span class="rstate ${r.busy ? '' : r.ok ? 'ok' : 'bad'}" role="status">${r.busy ? SPIN : ''}${esc(r.text)}</span>`;
+    const result = results.get(key);
+    if (!result) return '';
+    const kind = result.busy ? '' : result.ok ? 'ok' : 'bad';
+    return `<span class="rstate ${kind}" role="status">${result.busy ? SPIN : ''}${esc(result.text)}</span>`;
   }
-  return {post, perform, results, resultState};
+  return {post, perform, busy, succeeded, resultState};
 }

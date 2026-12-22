@@ -1,7 +1,7 @@
 import { onboard, offerAutomation } from './setup'
 import { mount } from './dashboard.generated.js'
 import { button, div, el } from './dom'
-import { actionTimeout, origin, type Action, type Request } from './protocol'
+import { actionTimeout, type Action, type Request } from './protocol'
 
 const bridge = window.orca.plugin
 const request = (input: Request) => bridge.request('dashboard.request', input, { timeoutMs: actionTimeout + 10000 })
@@ -17,7 +17,6 @@ const storage = (() => {
   }
 })()
 const location = {
-  origin,
   get hash() {
     return ''
   },
@@ -30,7 +29,8 @@ const style = el(
   'style',
   '',
   `
-dialog{padding:18px;border:1px solid var(--edge);background:var(--card);color:var(--fg);border-radius:12px;width:min(92vw,640px);max-height:90vh}
+dialog{padding:18px;border:1px solid var(--edge);background:var(--card);color:var(--fg);border-radius:12px;
+  width:min(92vw,640px);max-height:90vh}
 dialog::backdrop{background:#080a0fbb}
 dialog .body{white-space:pre-wrap;overflow:auto;max-height:68vh;font-size:13px;margin:12px 0}
 dialog .guide{max-height:72vh;overflow:auto;margin-top:12px}

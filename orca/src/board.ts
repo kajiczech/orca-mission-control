@@ -41,7 +41,8 @@ async function screenshot(path: string, file: string, send: typeof fetch): Promi
 async function plan(path: string, file: string, send: typeof fetch): Promise<Result> {
   if (!/^[^/]+\/plans\/[^/]+\.md$/.test(file)) throw Error('Invalid plan')
   const response = await get(path, 15000, send)
-  if (!response.ok || !response.headers.get('content-type')?.startsWith('text/markdown')) throw Error('Plan unavailable')
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('text/markdown'))
+    throw Error('Plan unavailable')
   return { status: 200, text: (await response.text()).slice(0, 200000) }
 }
 

@@ -1,104 +1,163 @@
+import { onClick } from './clicks.js'
 import { esc } from './markdown.js'
-import { ago, linkTarget, readableTitle } from './text.js'
+import { ago, link, pill, plural, readableTitle, SPIN } from './text.js'
+
+const appId = app => `${app.repo}/${app.key}`;
+const releaseKey = app => 'release:' + appId(app);
+const rollbackKey = app => 'rollback:' + appId(app);
+const shortSha = sha => sha.slice(0, 10);
+const runLink = (url, label = 'run ↗') => link(url, label, 'pill p-mute');
+const warningRows = warnings => warnings.length
+  ? `<div>${warnings.map(text => `<div class="warn">⚠ ${esc(text)}</div>`).join('')}</div>` : '';
+
+// The text of the confirmation dialogs.
+const warningText = warnings => warnings.length
+  ? '\n\nWarnings:\n' + warnings.map(text => '  ⚠ ' + text).join('\n') : '';
+const prText = prs => prs.map(pr => `  #${pr.number || shortSha(pr.sha)} ${pr.title} (${pr.author})`).join('\n')
+  || '  (no PR under the app paths; the run ships other changes)';
 
 export function createReleases({confirm, snapshot, links, clicks}) {
-  const {prNum, shaLink} = links, {perform, results, resultState} = clicks;
-  const aid = a => `${a.repo}/${a.key}`;
+  const {prNum, shaLink} = links, {perform, busy, resultState} = clicks;
+  const releases = () => snapshot().releases || [];
+
   // What shipping these PRs (newest first) means; warn, never block.
   function shipWarnings(app, prs){
-    const out = [];
-    const migrations = prs.flatMap(p => p.migrations || []);
-    if (migrations.length) out.push(`DB migration added: ${migrations.map(m => m.split('/').slice(-3).join('/')).join(', ')}`);
-    const schema = prs.filter(p => p.schema);
-    if (schema.length) out.push(`API schema changes in ${schema.map(p => '#' + (p.number || p.sha.slice(0, 10))).join(', ')}: release the other apps after this`);
-    const first = [...new Set(prs.flatMap(p => p.deploy_first || []))];
-    const firstApp = (snapshot().releases || []).find(x => x.repo === app.repo && x.deploy_first);
-    if (first.length) out.push(`Release ${firstApp ? firstApp.name : 'the deploy-first app'} first: this build needs the API schema change of ${first.map(n => '#' + n).join(', ')}, which is not live yet`);
-    return out;
+    const warnings = [];
+    const migrations = prs.flatMap(pr => pr.migrations || []).map(file => file.split('/').slice(-3).join('/'));
+    if (migrations.length) warnings.push(`DB migration added: ${migrations.join(', ')}`);
+    const schema = prs.filter(pr => pr.schema).map(pr => '#' + (pr.number || shortSha(pr.sha)));
+    if (schema.length)
+      warnings.push(`API schema changes in ${schema.join(', ')}: release the other apps after this`);
+    const needed = [...new Set(prs.flatMap(pr => pr.deploy_first || []))].map(number => '#' + number);
+    if (needed.length) {
+      const first = releases().find(other => other.repo === app.repo && other.deploy_first);
+      warnings.push(`Release ${first ? first.name : 'the deploy-first app'} first: `
+        + `this build needs the API schema change of ${needed.join(', ')}, which is not live yet`);
+    }
+    return warnings;
   }
-  function renderReleases(apps){
-    const el = document.getElementById('rellist');
-    el.innerHTML = apps.map(a => {
-      if (a.error) return `<div class="card rel"><div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span></div><div class="warn">Cannot read: ${esc(a.error)}</div></div>`;
-      const prs = a.prs || [];
-      const latestShips = prs.filter(p => (a.latest_ships || []).includes(p.sha));
-      const seenRuns = new Set();
-      const latestRow = a.latest ? prs.findIndex(p => p.run?.run_id === a.latest.run_id) : -1;
-      const off = results.get('release:' + aid(a))?.busy ? 'disabled' : '';
-      const latestButton = `<button class="go" data-latest="1" ${off}>Release latest</button>`;
-      function releaseControl(p, i) {
-        if (i === latestRow) return latestButton;
-        const run = p.run?.run_id;
-        if (!run || run === a.latest?.run_id || seenRuns.has(run))
-          return `<span class="why">${esc(p.no_run || '')}</span>`;
-        seenRuns.add(run);
-        return `<button class="go small" data-upto="${i}" ${off}>Release up to here</button>`;
-      }
-      const rows = prs.map((p, i) => `<div class="relpr" data-i="${i}">
-          <div><div class="t">${esc(readableTitle(p.title))} ${prNum(p.number, a.repo)}</div>
-            <div class="m">${esc(p.author)} · merged ${ago(p.merged)} · ${shaLink(p.sha, a.repo)}</div>
-            ${(w => w.length ? `<div>${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join('')}</div>` : '')(shipWarnings(a, [p]))}</div>
-          <div class="acts">${releaseControl(p,i)}</div></div>`).join('');
-      return `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span>
-          <span class="pill ${prs.length ? 'p-warn' : 'p-ok'}">${prs.length ? prs.length + ' unreleased PR' + (prs.length === 1 ? '' : 's') : 'up to date'}</span></div>
-        <div class="live"><b>Live now</b> ${shaLink(a.live.sha, a.repo)} · ${ago(a.live.at)} · ${prNum(a.live.number, a.repo)} ${esc(readableTitle(a.live.title))}
-          ${a.live.url ? `<a class="pill p-mute" href="${linkTarget(a.live.url)}" target="_blank">run ↗</a>` : ''}</div>
-        ${(a.deploying || []).map(x => `<div class="live"><span class="pill p-info">deploying now</span> ${shaLink(x.sha, a.repo)} <a class="pill p-mute" href="${linkTarget(x.url)}" target="_blank">run ↗</a></div>`).join('')}
-        <div class="latest">${a.latest
-          ? `${latestRow < 0 ? latestButton : ''}
-             <span class="m">ships ${latestShips.length} PR${latestShips.length === 1 ? '' : 's'} · ${shaLink(a.latest.sha, a.repo)}</span>
-             <a class="pill p-mute" href="${linkTarget(a.latest.url)}" target="_blank">waiting run ↗</a>`
-          : `<span class="m">${prs.length ? 'No deploy run waits for approval yet.' : 'Nothing to release.'}</span>`}${resultState('release:' + aid(a))}</div>
-        ${rows}</div>`;
-    }).join('') || '<div class="card muted"><span class="spin" aria-hidden="true"></span>Loading the deploys from GitHub…</div>';
-    document.getElementById('rollback').innerHTML = apps.filter(a => !a.error).map(a => `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="m">"Rollback" removes that deploy and every newer one: it re-runs the production deploy just before it, which then waits for your approval like any production deploy. Other environments are not touched.</span></div>
-        ${(a.history || []).map(h => `<div class="relpr">
-          <div><div class="t">${shaLink(h.sha, a.repo)} ${prNum(h.number, a.repo)} ${esc(h.title)}</div>
-            <div class="m">went live ${ago(h.at)}${h.url ? ` · <a href="${linkTarget(h.url)}" target="_blank">run ↗</a>` : ''}</div>
-            ${h.removes.length ? `<div class="m">removes ${h.removes.length} PR${h.removes.length === 1 ? '' : 's'}:<br>${h.removes.map(u => `${prNum(u.number, a.repo)} ${esc(u.title)}`).join('<br>')}</div>` : ''}
-            ${h.warnings.length ? `<div>${h.warnings.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</div>` : ''}</div>
-          <div class="acts">${h.can_rerun
-            ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get('rollback:' + aid(a))?.busy ? 'disabled' : ''}>Rollback</button>`
-            : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join('') || '<div class="m">No earlier successful production deploy found.</div>'}
-        <div class="latest">${resultState('rollback:' + aid(a))}</div></div>`).join('');
+
+  // --- unreleased PRs ---
+
+  const latestButton = app =>
+    `<button class="go" data-latest="1" ${busy(releaseKey(app)) ? 'disabled' : ''}>Release latest</button>`;
+  // One button per waiting run: on the newest PR that the run ships.
+  function releaseControl(app, index){
+    const {run, no_run: reason} = app.prs[index], id = run?.run_id;
+    const isNewest = id && app.prs.findIndex(pr => pr.run?.run_id === id) === index;
+    if (!isNewest) return `<span class="why">${esc(reason)}</span>`;
+    if (id === app.latest?.run_id) return latestButton(app);
+    return `<button class="go small" data-upto="${index}" ${busy(releaseKey(app)) ? 'disabled' : ''}>`
+      + 'Release up to here</button>';
   }
-  const relApp = id => (snapshot().releases || []).find(a => aid(a) === id);
-  function shipList(prs){ return prs.map(p => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join('\n') || '  (no PR under the app paths; the run ships other changes)'; }
-  async function postRelease(action, app, runId, question, label){
-    const {key, repo, revision} = app;
+  function prRow(app, pr, index){
+    return `<div class="relpr" data-i="${index}">
+      <div><div class="t">${esc(readableTitle(pr.title))} ${prNum(pr.number, app.repo)}</div>
+        <div class="m">${esc(pr.author)} · merged ${ago(pr.merged)} · ${shaLink(pr.sha, app.repo)}</div>
+        ${warningRows(shipWarnings(app, [pr]))}</div>
+      <div class="acts">${releaseControl(app, index)}</div></div>`;
+  }
+  function latestRun(app){
+    const {latest, prs, repo} = app;
+    if (!latest)
+      return `<span class="m">${prs.length ? 'No deploy run waits for approval yet.' : 'Nothing to release.'}</span>`;
+    const inList = prs.some(pr => pr.run?.run_id === latest.run_id);
+    const ships = prs.filter(pr => app.latest_ships.includes(pr.sha)).length;
+    return `${inList ? '' : latestButton(app)}
+      <span class="m">ships ${plural(ships, 'PR')} · ${shaLink(latest.sha, repo)}</span>
+      ${runLink(latest.url, 'waiting run ↗')}`;
+  }
+  function appCard(app){
+    const {name, environment, error, live, prs, repo} = app;
+    const title = `<h3>${esc(name)}</h3><span class="pid">${esc(environment)}</span>`;
+    if (error)
+      return `<div class="card rel"><div class="relhead">${title}</div>
+        <div class="warn">Cannot read: ${esc(error)}</div></div>`;
+    const deploying = (app.deploying || []).map(run =>
+      `<div class="live">${pill('p-info', 'deploying now')} ${shaLink(run.sha, repo)} ${runLink(run.url)}</div>`);
+    return `<div class="card rel" data-app="${esc(appId(app))}">
+      <div class="relhead">${title}
+        ${prs.length ? pill('p-warn', plural(prs.length, 'unreleased PR')) : pill('p-ok', 'up to date')}</div>
+      <div class="live"><b>Live now</b> ${shaLink(live.sha, repo)} · ${ago(live.at)} · ${prNum(live.number, repo)}
+        ${esc(readableTitle(live.title))} ${live.url ? runLink(live.url) : ''}</div>
+      ${deploying.join('')}
+      <div class="latest">${latestRun(app)}${resultState(releaseKey(app))}</div>
+      ${prs.map((pr, index) => prRow(app, pr, index)).join('')}</div>`;
+  }
+
+  // --- rollback ---
+
+  function deployRow(app, deploy){
+    const removed = deploy.removes.map(pr => `${prNum(pr.number, app.repo)} ${esc(pr.title)}`);
+    const button = `<button class="go small back" data-rollback="${esc(deploy.run_id)}" `
+      + `${busy(rollbackKey(app)) ? 'disabled' : ''}>Rollback</button>`;
+    return `<div class="relpr">
+      <div><div class="t">${shaLink(deploy.sha, app.repo)} ${prNum(deploy.number, app.repo)} ${esc(deploy.title)}</div>
+        <div class="m">went live ${ago(deploy.at)}${deploy.url ? ' · ' + link(deploy.url, 'run ↗', '') : ''}</div>
+        ${removed.length
+          ? `<div class="m">removes ${plural(removed.length, 'PR')}:<br>${removed.join('<br>')}</div>` : ''}
+        ${warningRows(deploy.warnings)}</div>
+      <div class="acts">${deploy.can_rerun ? button
+        : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`;
+  }
+  function rollbackCard(app){
+    const rows = (app.history || []).map(deploy => deployRow(app, deploy)).join('');
+    return `<div class="card rel" data-app="${esc(appId(app))}">
+      <div class="relhead"><h3>${esc(app.name)}</h3><span class="m">"Rollback" removes that deploy and every newer one:
+        it re-runs the production deploy just before it, which then waits for your approval like any production deploy.
+        Other environments are not touched.</span></div>
+      ${rows || '<div class="m">No earlier successful production deploy found.</div>'}
+      <div class="latest">${resultState(rollbackKey(app))}</div></div>`;
+  }
+  function renderReleases(){
+    document.getElementById('rellist').innerHTML = releases().map(appCard).join('')
+      || `<div class="card muted">${SPIN}Loading the deploys from GitHub…</div>`;
+    document.getElementById('rollback').innerHTML = releases().filter(app => !app.error).map(rollbackCard).join('');
+  }
+
+  // --- clicks ---
+
+  const appOf = el => releases().find(app => appId(app) === el.closest('.rel').dataset.app);
+  // The PRs that a release button ships. Its row and every older one, or what GitHub says the latest run holds.
+  function shippedBy(button, app){
+    return button.dataset.latest ? app.prs.filter(pr => app.latest_ships.includes(pr.sha))
+      : app.prs.slice(Number(button.dataset.upto));
+  }
+  async function startRun(action, key, app, runId, question, label, pending){
+    const {repo, revision} = app;
     if (await confirm(question, label))
-      await perform(`${action}:${aid(app)}`, action === 'release' ? 'approving…' : 'starting the re-run…', '/' + action,
-        {app: key, repo, run_id: runId, revision});
+      await perform(key, pending, '/' + action, {app: app.key, repo, run_id: runId, revision});
   }
-  function releaseQuestion(a, prs){
-    const warns = shipWarnings(a, prs);
-    return `Release ${a.name} to production (${a.environment})?\n\nThese PRs ship:\n${shipList(prs)}` + (warns.length ? `\n\nWarnings:\n${warns.map(w => '  ⚠ ' + w).join('\n')}` : '');
-  }
-  function releaseLatest(key){
-    const a = relApp(key);
-    postRelease('release', a, a.latest.run_id, releaseQuestion(a, a.prs.filter(p => a.latest_ships.includes(p.sha))), 'Release to production');
-  }
-  function releaseUpTo(key, i){
-    const a = relApp(key);
-    postRelease('release', a, a.prs[i].run.run_id, releaseQuestion(a, a.prs.slice(i)), 'Release to production');
-  }
-  function rollBack(key, runId){
-    const a = relApp(key), h = a.history.find(x => x.run_id === runId);
-    const q = `Roll back ${h.title} on ${a.name}?\n\nThis removes:\n${h.removes.map(u => `  #${u.number} ${u.title}`).join('\n') || '  (no PR under the app paths)'}\n\nIt re-runs the production deploy of ${h.target_sha.slice(0, 10)}, which then waits for your approval in GitHub like any production deploy.`
-      + (h.warnings.length ? `\n\nWarnings:\n${h.warnings.map(w => '  ⚠ ' + w).join('\n')}` : '');
-    postRelease('rollback', a, runId, q, 'Start rollback');
-  }
-  // Hovering a release button marks the PRs that ship together: that PR and every older one.
-  document.addEventListener('mouseover', e => {
-    const b = e.target.closest('#rellist button'); if (!b) return;
-    const card = b.closest('.rel'), a = relApp(card.dataset.app);
-    card.querySelectorAll('.relpr').forEach(r => r.classList.toggle('ships',
-      b.dataset.latest ? a.latest_ships.includes(a.prs[+r.dataset.i].sha) : +r.dataset.i >= +b.dataset.upto));
+  onClick('#rellist button', button => {
+    const app = appOf(button), prs = shippedBy(button, app);
+    const run = button.dataset.latest ? app.latest : prs[0].run;
+    const question = `Release ${app.name} to production (${app.environment})?\n\nThese PRs ship:\n${prText(prs)}`
+      + warningText(shipWarnings(app, prs));
+    startRun('release', releaseKey(app), app, run.run_id, question, 'Release to production', 'approving…');
   });
-  document.addEventListener('mouseout', e => {
-    const b = e.target.closest('#rellist button'); if (b) b.closest('.rel').querySelectorAll('.relpr.ships').forEach(r => r.classList.remove('ships'));
+  onClick('[data-rollback]', button => {
+    const app = appOf(button), runId = Number(button.dataset.rollback);
+    const deploy = app.history.find(entry => entry.run_id === runId);
+    const removed = deploy.removes.map(pr => `  #${pr.number} ${pr.title}`).join('\n');
+    const question = `Roll back ${deploy.title} on ${app.name}?\n\n`
+      + `This removes:\n${removed || '  (no PR under the app paths)'}\n\n`
+      + `It re-runs the production deploy of ${shortSha(deploy.target_sha)}, `
+      + 'which then waits for your approval in GitHub like any production deploy.' + warningText(deploy.warnings);
+    startRun('rollback', rollbackKey(app), app, runId, question, 'Start rollback', 'starting the re-run…');
   });
-  return {renderReleases, releaseLatest, releaseUpTo, rollBack};
+  onClick('.relhead .jump', () => document.getElementById('rollback-title').scrollIntoView());
+
+  // Hovering a release button marks the PRs that ship together.
+  function markShips(button, on){
+    const app = appOf(button), ships = shippedBy(button, app);
+    button.closest('.rel').querySelectorAll('.relpr').forEach(row =>
+      row.classList.toggle('ships', on && ships.includes(app.prs[row.dataset.i])));
+  }
+  for (const [event, on] of [['mouseover', true], ['mouseout', false]])
+    document.addEventListener(event, e => {
+      const button = e.target.closest('#rellist button');
+      if (button) markShips(button, on);
+    });
+
+  return {renderReleases};
 }

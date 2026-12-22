@@ -148,9 +148,9 @@ function findClosingBracket(str, b) {
   }
   return -1;
 }
-function outputLink(cap, link2, raw, lexer2) {
-  const href = link2.href;
-  const title = link2.title ? escape$1(link2.title) : null;
+function outputLink(cap, link3, raw, lexer2) {
+  const href = link3.href;
+  const title = link3.title ? escape$1(link3.title) : null;
   const text = cap[1].replace(/\\([\[\]])/g, "$1");
   if (cap[0].charAt(0) !== "!") {
     lexer2.state.inLink = true;
@@ -597,10 +597,10 @@ var _Tokenizer = class {
       let href = cap[2];
       let title = "";
       if (this.options.pedantic) {
-        const link2 = /^([^'"]*[^\s])\s+(['"])(.*)\2/.exec(href);
-        if (link2) {
-          href = link2[1];
-          title = link2[3];
+        const link3 = /^([^'"]*[^\s])\s+(['"])(.*)\2/.exec(href);
+        if (link3) {
+          href = link3[1];
+          title = link3[3];
         }
       } else {
         title = cap[3] ? cap[3].slice(1, -1) : "";
@@ -623,8 +623,8 @@ var _Tokenizer = class {
     let cap;
     if ((cap = this.rules.inline.reflink.exec(src)) || (cap = this.rules.inline.nolink.exec(src))) {
       const linkString = (cap[2] || cap[1]).replace(/\s+/g, " ");
-      const link2 = links[linkString.toLowerCase()];
-      if (!link2) {
+      const link3 = links[linkString.toLowerCase()];
+      if (!link3) {
         const text = cap[0].charAt(0);
         return {
           type: "text",
@@ -632,7 +632,7 @@ var _Tokenizer = class {
           text
         };
       }
-      return outputLink(cap, link2, cap[0], this.lexer);
+      return outputLink(cap, link3, cap[0], this.lexer);
     }
   }
   emStrong(src, maskedSrc, prevChar = "") {
@@ -2033,19 +2033,34 @@ function renderMarkdown(text) {
 }
 
 // ../bin/ui/text.js
-var words = (id) => String(id || "").replace(/_/g, " ").toLowerCase();
-var linkTarget = (value) => allowedUrl(value) ? esc(value) : "#";
 var SPIN = '<span class="spin" aria-hidden="true"></span>';
+var DOT = '<span class="dot"></span>';
+var words = (id) => String(id || "").replace(/_/g, " ").toLowerCase();
+var plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+var pill = (kind, text) => `<span class="pill ${kind}">${esc(text)}</span>`;
+function link2(url, label, kind = "lnk", title = "") {
+  const href = allowedUrl(url) ? esc(url) : "#";
+  return `<a class="${kind}" href="${href}" target="_blank"${title && ` title="${esc(title)}"`}>${label}</a>`;
+}
 function ago(iso) {
-  const s = (Date.now() - new Date(iso)) / 1e3;
-  const rel = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
-  return `<span title="${esc(new Date(iso).toLocaleString())}">${rel}</span>`;
+  const seconds = (Date.now() - new Date(iso)) / 1e3;
+  const text = seconds < 3600 ? `${Math.max(1, Math.round(seconds / 60))} min ago` : seconds < 86400 ? `${Math.round(seconds / 3600)} h ago` : `${Math.round(seconds / 86400)} d ago`;
+  return `<span title="${esc(new Date(iso).toLocaleString())}">${text}</span>`;
 }
+var COMMIT_TYPE = /^(?:feat|fix|perf|style|test|refactor|docs|build|chore|ci|revert)(?:\([^)]*\))?!?:\s*/i;
+var ISSUE_TAG = /^\[[A-Z]+-\d+\]\s*|\s*\[[A-Z]+-\d+\]$/g;
 function readableTitle(text) {
-  return String(text || "").replace(/^(?:feat|fix|perf|style|test|refactor|docs|build|chore|ci|revert)(?:\([^)]*\))?!?:\s*/i, "").replace(/^\[[A-Z]+-\d+\]\s*|\s*\[[A-Z]+-\d+\]$/g, "").replace(/^./, (c) => c.toUpperCase());
+  return String(text || "").replace(COMMIT_TYPE, "").replace(ISSUE_TAG, "").replace(/^./, (c) => c.toUpperCase());
 }
+var itemTitle = (id) => readableTitle(id.replace(/[-_]+/g, " "));
 
 // ../bin/ui/clicks.js
+function onClick(selector, handle) {
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest(selector);
+    if (target && !target.disabled) handle(target, e);
+  });
+}
 function createClicks({ fetch, redraw }) {
   const post = (path, body) => fetch(path, {
     method: "POST",
@@ -2059,8 +2074,8 @@ function createClicks({ fetch, redraw }) {
     redraw();
     let result;
     try {
-      const r = await post(path, body);
-      result = { text: await r.text(), ok: r.ok };
+      const response = await post(path, body);
+      result = { text: await response.text(), ok: response.ok };
     } catch {
       result = { text: "Could not confirm the result. Check it before you try again." };
     }
@@ -2068,19 +2083,28 @@ function createClicks({ fetch, redraw }) {
     redraw();
     return result;
   }
+  const busy = (key) => !!results.get(key)?.busy;
+  const succeeded = (key) => !!results.get(key)?.ok;
   function resultState(key) {
-    const r = results.get(key);
-    if (!r) return "";
-    return `<span class="rstate ${r.busy ? "" : r.ok ? "ok" : "bad"}" role="status">${r.busy ? SPIN : ""}${esc(r.text)}</span>`;
+    const result = results.get(key);
+    if (!result) return "";
+    const kind = result.busy ? "" : result.ok ? "ok" : "bad";
+    return `<span class="rstate ${kind}" role="status">${result.busy ? SPIN : ""}${esc(result.text)}</span>`;
   }
-  return { post, perform, results, resultState };
+  return { post, perform, busy, succeeded, resultState };
 }
 
 // ../bin/ui/links.js
+var withoutScheme = (url) => url.replace(/^https?:\/\//, "");
+var agentUrl = (terminal) => `/agent?terminal=${encodeURIComponent(terminal)}`;
+var planUrl = (file) => `/plan?f=${encodeURIComponent(file)}`;
 function createLinks() {
-  let REPOS = {}, DEFAULT_REPO = null;
-  const ghBase = (repo) => `https://github.com/${(REPOS[repo || DEFAULT_REPO] || {}).github || ""}`;
-  const prUrl = (n, repo) => `${ghBase(repo)}/pull/${n}`;
+  let repos = {}, defaultRepo = null;
+  function setRepos(value) {
+    repos = value || {};
+    defaultRepo = Object.keys(repos)[0] || null;
+    for (const repo of Object.values(repos)) if (!readable(repo.tracker?.key_pattern)) repo.tracker = {};
+  }
   function readable(pattern) {
     try {
       return !!new RegExp(pattern);
@@ -2088,534 +2112,571 @@ function createLinks() {
       return false;
     }
   }
+  const ghBase = (repo) => `https://github.com/${repos[repo || defaultRepo]?.github || ""}`;
+  const prUrl = (number, repo) => `${ghBase(repo)}/pull/${number}`;
+  const prNum = (number, repo) => number ? link2(prUrl(number, repo), "#" + number) : "";
+  const prPill = (number, repo) => link2(prUrl(number, repo), `PR #${number} \u2197`, "pill p-info");
+  const prNumbers = (text) => [...String(text || "").matchAll(/#(\d{1,6})\b/g)].map((m) => m[1]);
+  const shaLink = (sha, repo) => link2(`${ghBase(repo)}/commit/${sha}`, esc(sha.slice(0, 10)), "sha");
   function trackers() {
-    return Object.values(REPOS).map((r) => r.tracker || {}).filter((t) => t.key_pattern && t.issue_url && !t.key_pattern.startsWith("#"));
+    return Object.values(repos).map((repo) => repo.tracker || {}).filter((t) => t.key_pattern && t.issue_url && !t.key_pattern.startsWith("#"));
   }
   function issueUrl(key, repo) {
-    const options2 = repo && REPOS[repo]?.tracker?.key_pattern ? [REPOS[repo].tracker] : trackers();
-    const t = options2.find((t2) => new RegExp("^(?:" + t2.key_pattern + ")$").test(key));
-    return t?.issue_url ? t.issue_url.replace("{key}", encodeURIComponent(key.replace(/^#/, ""))) : null;
+    const own = repos[repo]?.tracker;
+    const tracker = (own?.key_pattern ? [own] : trackers()).find((t) => new RegExp("^(?:" + t.key_pattern + ")$").test(key));
+    return tracker?.issue_url?.replace("{key}", encodeURIComponent(key.replace(/^#/, "")));
   }
-  function issueLink(key, cls = "lnk", repo) {
+  function issueLink(key, repo, kind) {
     const url = issueUrl(key, repo);
-    return allowedUrl(url) ? `<a class="${cls}" href="${esc(url)}" target="_blank">${esc(key)}</a>` : esc(key);
+    return allowedUrl(url) ? link2(url, esc(key), kind) : esc(key);
+  }
+  function boardKeys(project, item) {
+    const pattern = repos[project.repo]?.tracker?.key_pattern || "[A-Z][A-Z0-9]*-\\d+";
+    return [...new Set(String(item.Issues || "").match(new RegExp(pattern, "g")))];
   }
   function urlLabel(url) {
-    const m = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
-    if (m) return `${m[1] === (REPOS[DEFAULT_REPO] || {}).github ? "" : m[1].split("/")[1] + " "}PR #${m[2]} \u2197`;
-    return url.replace(/^https?:\/\//, "").slice(0, 40) + " \u2197";
+    const pr = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
+    if (!pr) return withoutScheme(url).slice(0, 40) + " \u2197";
+    const [, name, number] = pr;
+    return `${name === repos[defaultRepo]?.github ? "" : name.split("/")[1] + " "}PR #${number} \u2197`;
   }
   function webLink(url) {
     const open = url.match(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(\/open\?path=.+)$/);
-    if (open) return `<a class="lnk" href="${esc(open[1])}">Open in Orca \u2197</a>`;
-    return `<a class="lnk" href="${esc(url)}" title="${esc(url)}" target="_blank">${esc(urlLabel(url))}</a>`;
+    return open ? link2(open[1], "Open in Orca \u2197") : link2(url, esc(urlLabel(url)), "lnk", url);
   }
   function linkify(value) {
     const text = String(value ?? "");
     const keys = trackers().map((t) => t.key_pattern).join("|");
     const rule = new RegExp(`(?<url>https?://[^\\s<>"]*[^\\s<>"'.,;:)])|(?<=^|[\\s(,])#(?<pr>\\d{1,6})\\b` + (keys ? `|(?<![\\w/-])(?<key>${keys})(?![\\w-])` : ""), "g");
     let html2 = "", end = 0;
-    for (const m of text.matchAll(rule)) {
-      const { url, pr, key } = m.groups;
-      html2 += esc(text.slice(end, m.index)) + (url ? webLink(url) : pr ? prNum(pr) : issueLink(key));
-      end = m.index + m[0].length;
+    for (const match of text.matchAll(rule)) {
+      const { url, pr, key } = match.groups;
+      html2 += esc(text.slice(end, match.index)) + (url ? webLink(url) : pr ? prNum(pr) : issueLink(key));
+      end = match.index + match[0].length;
     }
     return html2 + esc(text.slice(end));
   }
-  function orcaLink(path) {
-    return path ? `<a class="pill p-accent" href="/open?path=${encodeURIComponent(path)}" target="_blank" title="Switch Orca to this workspace">Open in Orca \u2197</a>` : "";
-  }
-  function agentLink(w) {
-    return w.tab ? `<a class="pill p-ok" href="/agent?terminal=${encodeURIComponent(w.tab)}" target="_blank" title="Switch Orca to this agent's tab">Watch \u2197</a>` : "";
-  }
-  function prLinks(text, repo) {
-    const nums = [...String(text || "").matchAll(/#(\d{1,6})\b/g)].map((m) => m[1]);
-    return nums.map((n) => `<a class="pill p-info" href="${prUrl(n, repo)}" target="_blank">PR #${n} \u2197</a>`).join("");
-  }
-  const shaLink = (sha, repo) => `<a class="sha" href="${ghBase(repo)}/commit/${esc(sha)}" target="_blank">${esc(sha.slice(0, 10))}</a>`;
-  const prNum = (n, repo) => n ? `<a class="lnk" href="${prUrl(n, repo)}" target="_blank">#${n}</a>` : "";
-  function needLink(link2) {
-    if (!allowedUrl(link2)) return "";
-    const file = link2.match(/^(?:\.\/|\/(?!\/)(?:.*\/)?)?projects\/([^/]+)\/(board\.md|plans\/[^/]+\.md)$/);
+  function needLink(url) {
+    if (!allowedUrl(url)) return "";
+    const file = url.match(/^(?:\.\/|\/(?!\/)(?:.*\/)?)?projects\/([^/]+)\/(board\.md|plans\/[^/]+\.md)$/);
     if (file) {
       const [, project, path] = file;
       if (path === "board.md") return `<a class="lnk" href="#${encodeURIComponent(project)}">View project</a>`;
-      return `<a class="lnk" href="/plan?f=${encodeURIComponent(project + "/" + path)}" target="_blank">View plan \u2197</a>`;
+      return link2(planUrl(project + "/" + path), "View plan \u2197");
     }
-    if (!link2.startsWith("/")) return webLink(link2);
-    return `<a class="lnk" href="${esc(link2)}" title="${esc(link2)}" target="_blank">${esc(link2.split("/").pop())} \u2197</a>`;
+    return url.startsWith("/") ? link2(url, esc(url.split("/").pop()) + " \u2197", "lnk", url) : webLink(url);
   }
-  function boardKeys(p, it) {
-    const keyRe = new RegExp(((REPOS[p.repo] || {}).tracker || {}).key_pattern || "[A-Z][A-Z0-9]*-\\d+", "g");
-    return [...new Set(String(it.Issues || "").match(keyRe) || [])];
+  function orcaLink(path) {
+    if (!path) return "";
+    return link2(
+      `/open?path=${encodeURIComponent(path)}`,
+      "Open in Orca \u2197",
+      "pill p-accent",
+      "Switch Orca to this workspace"
+    );
   }
-  function humanTestLinks(p, it) {
-    const h = it._human;
-    if (!h) return "";
-    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ""))} is not running \u2014 the dispatcher is restarting it</span>` : "";
-    const test = h.url && h.up !== false ? `<a class="testbtn" href="/testtab?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}" target="_blank">\u25B6 Test here: ${esc(h.url.replace(/^https?:\/\//, ""))} \u2197</a>` : "";
-    const steps = /^review-\d+$/.test(it.Item) ? "" : `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + h.file)}" target="_blank">Test steps \u2197</a>`;
-    const sims = (h.simulators || []).map((dev) => `<a class="pill sp" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">\u{1F4F1} ${esc(dev)} \u2197</a>`).join("");
-    return `<div class="testrow">${test}${down}${sims}${steps}</div>`;
+  function agentLink(worker) {
+    return worker.tab ? link2(agentUrl(worker.tab), "Watch \u2197", "pill p-ok", "Switch Orca to this agent's tab") : "";
   }
-  function talkLinks(d, project, item) {
-    const found = (project?.workers || []).filter((w) => item && w.item === item.Item && w.tab && w.live === "live").slice(0, 3);
-    if (!found.length && d.dispatcher) return `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(d.dispatcher)}" target="_blank">Talk to dispatcher \u2197</a>`;
-    return found.map((w) => `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(w.tab)}" target="_blank">Talk to ${esc(String(w.title).replace(/^[\w-]+:\s*/, ""))}${w.idle ? " (idle)" : ""} \u2197</a>`).join(" ");
+  function talkLinks(snapshot, project, item) {
+    const agents = (project?.workers || []).filter((w) => item && w.item === item.Item && w.tab && w.live === "live").slice(0, 3);
+    if (!agents.length && snapshot.dispatcher)
+      return link2(agentUrl(snapshot.dispatcher), "Talk to dispatcher \u2197", "pill talk");
+    return agents.map((w) => {
+      const name = String(w.title).replace(/^[\w-]+:\s*/, "");
+      return link2(agentUrl(w.tab), `Talk to ${esc(name)}${w.idle ? " (idle)" : ""} \u2197`, "pill talk");
+    }).join(" ");
   }
-  function setRepos(repos) {
-    REPOS = repos || {};
-    for (const r of Object.values(REPOS)) if (!readable(r.tracker?.key_pattern)) r.tracker = {};
-    DEFAULT_REPO = Object.keys(REPOS)[0] || null;
+  function humanTestLinks(project, item) {
+    const { url, up, file, simulators = [] } = item._human || {};
+    if (!item._human) return "";
+    const target = `p=${encodeURIComponent(project.id)}&item=${encodeURIComponent(item.Item)}`;
+    const page = !url ? "" : up === false ? pill("p-warn", withoutScheme(url) + " is not running \u2014 the dispatcher is restarting it") : link2("/testtab?" + target, `\u25B6 Test here: ${esc(withoutScheme(url))} \u2197`, "testbtn");
+    const devices = simulators.map((device) => link2(`/sim?${target}&device=${encodeURIComponent(device)}`, `\u{1F4F1} ${esc(device)} \u2197`, "pill sp")).join("");
+    const steps = /^review-\d+$/.test(item.Item) ? "" : link2(planUrl(`${project.id}/plans/${file}`), "Test steps \u2197", "pill sp");
+    return `<div class="testrow">${page}${devices}${steps}</div>`;
   }
   return {
     setRepos,
     ghBase,
     prUrl,
+    prNum,
+    prPill,
+    prNumbers,
+    shaLink,
     issueLink,
+    boardKeys,
     linkify,
+    needLink,
     orcaLink,
     agentLink,
-    prLinks,
-    shaLink,
-    prNum,
-    needLink,
-    boardKeys,
-    humanTestLinks,
-    talkLinks
+    talkLinks,
+    humanTestLinks
   };
 }
 
 // ../bin/ui/pipeline.js
+var STAGES = [
+  ["Design", ["DESIGN", "PLAN_REVIEW", "SIGNOFF"]],
+  ["Build", ["BUILDING", "OWNER_TRY"]],
+  ["Check", ["AUDIT", "REVIEW", "MANUAL_TEST"]],
+  ["Ship", ["PUSHED", "SHEPHERD", "APPROVAL", "QUEUE"]],
+  ["Live", ["SHIP_CHECK", "DONE"]]
+];
+var STEP_LABEL = {
+  SIGNOFF: "your sign-off",
+  BUILDING: "build",
+  OWNER_TRY: "you try it",
+  PUSHED: "push",
+  SHEPHERD: "CI",
+  SHIP_CHECK: "release"
+};
+var stepLabel = (id) => STEP_LABEL[id] || words(id);
+var MARKS = { done: "\u2713", blocked: "!", failed: "\u2715" };
 function createPipeline() {
-  let PHASES = [], DRIVERS = {};
-  const STAGES = [
-    ["Design", ["DESIGN", "PLAN_REVIEW", "SIGNOFF"]],
-    ["Build", ["BUILDING", "OWNER_TRY"]],
-    ["Check", ["AUDIT", "REVIEW", "MANUAL_TEST"]],
-    ["Ship", ["PUSHED", "SHEPHERD", "APPROVAL", "QUEUE"]],
-    ["Live", ["SHIP_CHECK", "DONE"]]
-  ];
-  const STEP_LABEL = {
-    DESIGN: "design",
-    PLAN_REVIEW: "plan review",
-    SIGNOFF: "your sign-off",
-    BUILDING: "build",
-    OWNER_TRY: "you try it",
-    AUDIT: "audit",
-    REVIEW: "review",
-    MANUAL_TEST: "manual test",
-    PUSHED: "push",
-    SHEPHERD: "CI",
-    APPROVAL: "approval",
-    QUEUE: "queue",
-    SHIP_CHECK: "release",
-    DONE: "done"
-  };
-  const stepLabel = (id) => STEP_LABEL[id] || words(id);
-  function stageIndex(name) {
-    const at = PHASES.indexOf(name);
+  let order = [], drivers = {};
+  function setTable(table) {
+    order = table.order;
+    drivers = Object.fromEntries(table.steps.map((step) => [step.name, step.driver]));
+  }
+  function stageIndex(id) {
+    const at = order.indexOf(id);
     for (let i = at; i >= 0; i--) {
-      const s = STAGES.findIndex(([, ids]) => ids.includes(PHASES[i]));
-      if (s >= 0) return s;
+      const stage = STAGES.findIndex(([, ids]) => ids.includes(order[i]));
+      if (stage >= 0) return stage;
     }
     return at >= 0 ? 0 : -1;
   }
-  function stages() {
-    return STAGES.map(([label], s) => [label, PHASES.filter((n) => stageIndex(n) === s).map((id) => [id, stepLabel(id)])]).filter(([, steps]) => steps.length);
+  const isEarly = (id) => [0, 1].includes(stageIndex(id));
+  const isLive = (id) => stageIndex(id) === STAGES.length - 1;
+  function stagesOf(gates) {
+    const extras = Object.entries(gates).filter(([id, gate]) => !order.includes(id) && gate.after).map(([id, gate]) => ({ id, label: gate.label || stepLabel(id), after: gate.after }));
+    return STAGES.map(([label], stage) => ({
+      label,
+      steps: order.filter((id) => stageIndex(id) === stage).flatMap((id) => [{ id, label: stepLabel(id) }, ...extras.filter((extra) => extra.after === id)])
+    })).filter(({ steps }) => steps.length);
   }
   function currentStep(phase) {
-    if (phase.side === "SIGNOFF_OWNER" && PHASES.includes("SIGNOFF")) return "SIGNOFF";
+    if (phase.side === "SIGNOFF_OWNER" && order.includes("SIGNOFF")) return "SIGNOFF";
     if (phase.side === "BLOCKED_APPROVAL") return "APPROVAL";
     return phase.phase;
   }
+  function stepState(id, gate, offset, blocked) {
+    if (offset === 0) return blocked ? "blocked" : "now";
+    if (gate?.last === "FAIL") return "failed";
+    if (gate?.last === "SKIP") return "skipped";
+    if (!(offset < 0)) return "todo";
+    return drivers[id] === "OWNER" && gate?.last !== "PASS" ? "missed" : "done";
+  }
+  function stepTitle(label, gate, state) {
+    if (state === "missed") return `${label}: never happened (no gate line)`;
+    if (!gate) return "";
+    if (gate.last === "SKIP") return `${label}: skipped${gate.reason ? " \u2014 " + gate.reason : ""}`;
+    return `${label}: ${plural(gate.fails, "failed round")}; last ${gate.last}` + (gate.round ? ` (r${gate.round})` : "") + (gate.time ? ` at ${gate.time}` : "");
+  }
+  function stepNode({ id, label }, gate, offset, blocked) {
+    const state = stepState(id, gate, offset, blocked), title = stepTitle(label, gate, state);
+    return `<div class="dn ${state}"${title && ` title="${esc(title)}"`}><div class="node">${MARKS[state] || ""}</div><div class="lab">${esc(label)}</div></div>`;
+  }
   function pipeline(phase, item) {
-    const gates = item._gates || {}, known = new Set(PHASES);
-    const extras = Object.entries(gates).filter(([id, g]) => !known.has(id) && g.after);
-    const groups0 = stages().map(([label, steps]) => [label, steps.flatMap((st) => [
-      st,
-      ...extras.filter(([, g]) => g.after === st[0]).map(([id, g]) => [id, g.label || stepLabel(id)])
-    ])]);
-    const flat = groups0.flatMap(([, steps]) => steps.map(([id]) => id));
-    const extraNow = extras.map(([id]) => id).find((id) => id === phase.unknown);
-    const cur = flat.indexOf(extraNow || currentStep(phase));
-    const blocked = !!(phase.side && phase.side !== "QUEUED" && phase.side !== "PAUSED");
-    let n = 0;
-    const groups = groups0.map(([label, steps]) => {
-      const nodes = steps.map(([id, sub]) => {
-        const k = n++;
-        let state = cur < 0 ? "todo" : k < cur ? "done" : k === cur ? blocked ? "blocked" : "now" : "todo";
-        const g = gates[id];
-        if (g && g.last === "FAIL" && k !== cur) state = "failed";
-        if (g && g.last === "SKIP" && k !== cur) state = "skipped";
-        const unseen = DRIVERS[id] === "OWNER" && state === "done" && !(g && (g.last === "PASS" || g.last === "SKIP"));
-        if (unseen) state = "missed";
-        const mark = state === "done" ? "\u2713" : state === "blocked" ? "!" : state === "failed" ? "\u2715" : "";
-        const tip = !g ? "" : g.last === "SKIP" ? ` title="${esc(`${sub}: skipped${g.reason ? " \u2014 " + g.reason : ""}`)}"` : ` title="${esc(`${sub}: ${g.fails} failed round${g.fails === 1 ? "" : "s"}; last ${g.last}${g.round ? " (r" + g.round + ")" : ""}${g.time ? " at " + g.time : ""}`)}"`;
-        const tip2 = unseen ? ` title="${esc(sub + ": never happened (no gate line)")}"` : tip;
-        return `<div class="dn ${state}"${tip2}><div class="node">${mark}</div><div class="lab">${esc(sub)}</div></div>`;
-      }).join("");
-      const first = n - steps.length, last = n - 1;
-      const gstate = cur < 0 ? "todo" : last < cur ? "done" : first <= cur ? "now" : "todo";
-      return `<div class="dg ${gstate}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
+    const gates = item._gates || {}, stages = stagesOf(gates);
+    const ids = stages.flatMap(({ steps }) => steps.map((step) => step.id));
+    const current = ids.indexOf(ids.includes(phase.unknown) ? phase.unknown : currentStep(phase));
+    const offset = (id) => current < 0 ? Infinity : ids.indexOf(id) - current;
+    const blocked = !!phase.side && !["QUEUED", "PAUSED"].includes(phase.side);
+    const groups = stages.map(({ label, steps }) => {
+      const state = offset(steps.at(-1).id) < 0 ? "done" : offset(steps[0].id) <= 0 ? "now" : "todo";
+      const nodes = steps.map((step) => stepNode(step, gates[step.id], offset(step.id), blocked)).join("");
+      return `<div class="dg ${state}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
     }).join("");
     const detail = words(item.Phase);
     const caption = phase.side === "QUEUED" || detail === words(phase.phase) ? "" : detail;
-    return `<div class="dstep">${groups}</div>${caption ? `<div class="now-cap">${esc(caption.slice(0, 90))}</div>` : ""}`;
+    return `<div class="dstep">${groups}</div>` + (caption && `<div class="now-cap">${esc(caption.slice(0, 90))}</div>`);
   }
   function phasePill(text, phase) {
-    if (phase.side === "QUEUED") return '<span class="pill p-mute">queued</span>';
-    if (phase.side === "PAUSED") return '<span class="pill p-mute">paused</span>';
-    if (phase.side) return `<span class="pill p-warn">${esc(words(phase.side))}</span>`;
-    if (phase.phase) return `<span class="pill sp">${esc(words(phase.phase))}</span>`;
-    return `<span class="pill p-mute">${esc(String(text).slice(0, 30) || "\u2014")}</span>`;
+    if (["QUEUED", "PAUSED"].includes(phase.side)) return pill("p-mute", words(phase.side));
+    if (phase.side) return pill("p-warn", words(phase.side));
+    if (phase.phase) return pill("sp", words(phase.phase));
+    return pill("p-mute", String(text).slice(0, 30) || "\u2014");
   }
-  function setTable(table) {
-    PHASES = table.order;
-    DRIVERS = Object.fromEntries(table.steps.map((st) => [st.name, st.driver]));
-  }
-  return { setTable, STAGES, stageIndex, pipeline, phasePill };
+  return { setTable, isEarly, isLive, pipeline, phasePill };
 }
 
 // ../bin/ui/projects.js
-function createProjects({ links, pipeline: steps, shots }) {
-  const { prUrl, issueLink, linkify, orcaLink, agentLink, boardKeys, humanTestLinks } = links;
-  const { STAGES, stageIndex, pipeline, phasePill } = steps, { SHOTS_CLOSED, shotTiles, shotHeading } = shots;
-  function prPills(pr) {
-    const out = [];
-    out.push(pr.state === "MERGED" ? '<span class="pill p-ok">merged</span>' : pr.state === "CLOSED" ? '<span class="pill p-bad">closed</span>' : '<span class="pill p-info">open</span>');
-    if (pr.isInMergeQueue) out.push(`<span class="pill p-accent">merge queue \xB7 ${esc((pr.queue || "").toLowerCase())}</span>`);
-    const rd = pr.reviewDecision;
-    if (rd) out.push(`<span class="pill ${rd === "APPROVED" ? "p-ok" : rd === "CHANGES_REQUESTED" ? "p-warn" : "p-mute"}">review: ${esc(words(rd))}</span>`);
-    const ck = pr.checks;
-    if (ck) out.push(`<span class="pill ${ck === "SUCCESS" ? "p-ok" : ck === "FAILURE" || ck === "ERROR" ? "p-bad" : "p-info"}">checks: ${esc(ck.toLowerCase())}</span>`);
-    return out.join("");
-  }
-  function issuePill(state) {
-    const cls = { IN_REVIEW: "p-info", IN_PROGRESS: "p-accent", DONE: "p-ok" }[state] || "p-mute";
-    return `<span class="pill ${cls}">${esc(words(state))}</span>`;
-  }
-  function costPill(c) {
-    if (!c) return "";
-    const k = c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(1) + "M" : Math.round(c.tokens / 1e3) + "k";
-    return `<span class="pill p-mute" title="tokens and agent minutes used by this item so far${c.over ? " \u2014 over the step budget" : ""}">${c.over ? "\u26A0 " : ""}${k} tokens \xB7 ${Math.round(c.minutes)} min</span>`;
-  }
-  function trackerIssues(p, linked) {
-    if (linked) {
-      const rows = /* @__PURE__ */ new Map();
-      for (const it of p.items) for (const key of boardKeys(p, it)) {
-        if (!rows.has(key)) rows.set(key, taskTitle(p, it));
-      }
-      return [...rows].map(([key, title]) => `<div class="issue">${issueLink(key, "k", p.repo)}<span class="ti">${esc(title)}</span></div>`).join("") || '<div class="empty">No issues linked on this board.</div>';
-    }
-    return p.issues === null ? '<div class="empty">The tracker cannot be read now.</div>' : (p.issues || []).map((i) => `<div class="issue ${["DONE", "CANCELED"].includes(i.state) ? "done" : ""}"><a class="k" href="${linkTarget(i.url)}" target="_blank">${esc(i.key)}</a>
-        <span class="ti">${esc(i.title)}</span>${issuePill(i.state)}</div>`).join("") || '<div class="empty">No issues in the tracker project.</div>';
-  }
-  function sessionActivity(it) {
-    if (!it._session) return "";
-    const { at, state } = it._session;
-    const time = new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    const label = state === "running" ? "Agent working" : "Last agent activity";
-    return `<div class="latest">${label} \xB7 ${esc(time)}${it._session.newer ? " \xB7 Newer than board update" : ""}</div>`;
-  }
+var section = (title, body) => `<div class="sub"><h4>${title}</h4>${body}</div>`;
+var emptyNote = (text) => `<div class="empty">${text}</div>`;
+function prPills(pr) {
+  const { state, isInMergeQueue, queue, reviewDecision: review, checks } = pr;
+  const stateKind = { MERGED: "p-ok", CLOSED: "p-bad" }[state] || "p-info";
+  const reviewKind = { APPROVED: "p-ok", CHANGES_REQUESTED: "p-warn" }[review] || "p-mute";
+  const checksKind = { SUCCESS: "p-ok", FAILURE: "p-bad", ERROR: "p-bad" }[checks] || "p-info";
+  return pill(stateKind, words(state)) + (isInMergeQueue ? pill("p-accent", "merge queue \xB7 " + words(queue)) : "") + (review ? pill(reviewKind, "review: " + words(review)) : "") + (checks ? pill(checksKind, "checks: " + words(checks)) : "");
+}
+function releaseLink({ state, url }) {
+  const label = {
+    failed: "Release failed \u2014 open the deploy run",
+    approval: "Prod deploy waits for your approval \u2014 approve it"
+  }[state] || "Releasing \u2014 watch the deploy";
+  return link2(url, `${state === "releasing" ? SPIN : DOT}${label} \u2197`, state === "failed" ? "relbtn bad" : "relbtn");
+}
+function issuePill(state) {
+  return pill({ IN_REVIEW: "p-info", IN_PROGRESS: "p-accent", DONE: "p-ok" }[state] || "p-mute", words(state));
+}
+function costPill({ tokens, minutes, over }) {
+  const amount = tokens >= 1e6 ? (tokens / 1e6).toFixed(1) + "M" : Math.round(tokens / 1e3) + "k";
+  const title = "tokens and agent minutes used by this item so far" + (over ? " \u2014 over the step budget" : "");
+  return `<span class="pill p-mute" title="${title}">${over ? "\u26A0 " : ""}${amount} tokens \xB7 ${Math.round(minutes)} min</span>`;
+}
+function sessionActivity({ at, state, newer }) {
+  const time = new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const label = state === "running" ? "Agent working" : "Last agent activity";
+  return `<div class="latest">${label} \xB7 ${esc(time)}${newer ? " \xB7 Newer than board update" : ""}</div>`;
+}
+function shortTime(at) {
+  const [day, time] = [at.slice(0, 10), at.slice(11)];
+  return day === (/* @__PURE__ */ new Date()).toLocaleDateString("sv") ? time : day.slice(5).replace("-", ".") + " " + time;
+}
+function shipBlockers(item) {
+  const labels = item.label_blockers || [];
+  const title = labels.length ? "Not labelled: " + labels.join("; ") : "";
+  return `<div class="blockers" title="${esc(title)}"><b>Not queued yet:</b> ${item.ship_blockers.map(esc).join(" \xB7 ")}</div>`;
+}
+function planLinks(project, item) {
+  const links = item._plans.map((file) => {
+    const name = file.replace(item.Item + "-", "").replace(/\.md$/, "");
+    return link2(planUrl(`${project.id}/plans/${file}`), esc(name) + " \u2197", "pill sp");
+  });
+  return `<div class="plans">${links.join("")}</div>`;
+}
+function createProjects({ links, steps, shots }) {
+  const { prUrl, prPill, prNumbers, issueLink, linkify, orcaLink, agentLink, boardKeys, humanTestLinks } = links;
   function taskTitle(project, item) {
-    const keys = boardKeys(project, item);
+    const keys = boardKeys(project, item), [number] = prNumbers(item.PR);
     const issue = project.issues?.find((i) => keys.includes(i.key));
-    const number = String(item.PR || "").match(/#(\d+)/)?.[1];
     const pr = project.prs.find((p) => String(p.number) === number);
-    return readableTitle(issue?.title || item._review?.title || pr?.title || item.Item.replace(/[-_]+/g, " "));
+    const title = issue?.title || item._review?.title || pr?.title;
+    return title ? readableTitle(title) : itemTitle(item.Item);
   }
-  function projectHtml(p) {
-    const used = /* @__PURE__ */ new Set();
-    const prByNum = Object.fromEntries(p.prs.map((pr) => [String(pr.number), pr]));
-    const cards = p.items.filter((it) => !it._in_history && it._phase.phase !== "DONE").map((it) => {
-      const ph = it._phase;
-      const agents = p.workers.filter((w) => w.item === it.Item);
-      agents.forEach((w) => used.add(w.id));
-      const prs = [...String(it.PR || "").matchAll(/#(\d+)\b/g)].map((m) => m[1]);
-      const prHtml = prs.map((n) => {
-        const pr = prByNum[n];
-        const rel = pr?.release;
-        const relPill = rel ? `<a class="relbtn ${rel.state === "failed" ? "bad" : ""}" href="${linkTarget(rel.url)}" target="_blank">${rel.state === "releasing" ? SPIN : '<span class="dot"></span>'}${rel.state === "failed" ? "Release failed \u2014 open the deploy run" : rel.state === "approval" ? "Prod deploy waits for your approval \u2014 approve it" : "Releasing \u2014 watch the deploy"} \u2197</a>` : "";
-        return `<div class="pr"><a class="pill p-info" href="${prUrl(n, p.repo)}" target="_blank">PR #${n} \u2197</a>${pr ? prPills(pr) : ""}</div>${pr && pr.title ? `<a class="prtitle" href="${prUrl(n, p.repo)}" target="_blank">${esc(pr.title)}</a>` : ""}${relPill}`;
-      }).join("") || '<div class="empty">No PR yet.</div>';
-      const issues = boardKeys(p, it);
-      const issueHtml = issues.map((k) => issueLink(k, void 0, p.repo)).join(" ");
-      const agentHtml = agents.map((w) => `<div class="agent"><span class="ad ${w.live === "live" ? "live" : "other"}"></span>
-          <div style="flex:1"><div class="t">${esc(w.title.split(":").slice(1).join(":").trim() || w.title)}</div><div class="w">${w.idle ? "idle (kept)" : esc(w.live)}</div></div>${agentLink(w)}</div>`).join("") || '<div class="empty">No agent running.</div>';
-      const ws = String(it.Worktree || it["Orca workspace (branch)"] || "").split("/").pop();
-      const st = stageIndex(ph.phase);
-      const finished = st === STAGES.length - 1;
-      const early = st >= 0 && st <= 1;
-      const plans = it._plans || [];
-      const show = {
-        pr: !early || prs.length > 0,
-        agents: !finished && agents.length > 0,
-        plans: plans.length > 0,
-        tracker: !finished && issues.length > 0 && (early || ph.side),
-        shots: (it._shots || []).length > 0,
-        wait: !finished,
-        ws: !finished
-      };
-      return `<div class="box">
-          <div class="top"><span class="name" data-item="${esc(it.Item)}" title="${esc(it.Item)}">${esc(taskTitle(p, it))}</span>${phasePill(it.Phase, ph)}${costPill(it._cost)}<span style="margin-left:auto">${orcaLink(it._path)}</span></div>
-          ${pipeline(ph, it)}
-          ${ph.phase === "OWNER_TRY" ? humanTestLinks(p, it) : ""}
-          ${show.wait ? `<div class="wait">${linkify(it["Waiting for"])}</div>` : ""}
-          ${show.wait && it._latest ? `<div class="latest"><time>${esc(it._latest.at.startsWith((/* @__PURE__ */ new Date()).toLocaleDateString("sv")) ? it._latest.at.slice(11) : it._latest.at.slice(5, 10).replace("-", ".") + " " + it._latest.at.slice(11))}</time> ${linkify(it._latest.text.slice(0, 280))}</div>` : ""}
-          ${show.wait ? sessionActivity(it) : ""}
-          ${(it.ship_blockers || []).length ? `<div class="blockers" title="${esc((it.label_blockers || []).length ? "Not labelled: " + it.label_blockers.join("; ") : "")}"><b>Not queued yet:</b> ${it.ship_blockers.map(esc).join(" \xB7 ")}</div>` : ""}
-          ${show.pr ? `<div class="sub"><h4>Pull request</h4>${prHtml}</div>` : ""}
-          ${show.agents ? `<div class="sub"><h4>Agents</h4>${agentHtml}</div>` : ""}
-          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + "/" + it.Item)}" ${SHOTS_CLOSED.has(p.id + "/" + it.Item) ? "" : "open"}><summary><h4>${shotHeading(it)}</h4></summary><div class="shots">${shotTiles(p, it)}</div></details>` : ""}
-          ${show.plans ? `<div class="sub"><h4>Plans and reviews</h4><div class="plans">${(it._plans || []).map((f) => `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + f)}" target="_blank">${esc(f.replace(String(it.Item) + "-", "").replace(/\.md$/, ""))} \u2197</a>`).join("")}</div></div>` : ""}
-          ${show.tracker ? `<div class="sub"><h4>Issues</h4><div>${issueHtml}</div></div>` : ""}
-          ${show.ws && ws ? `<div class="ws">workspace \xB7 ${esc(ws.slice(0, 60))}</div>` : ""}
-        </div>`;
-    }).join("") || '<div class="empty">No items.</div>';
-    const others = p.workers.filter((w) => !used.has(w.id));
-    const othersHtml = others.length ? `<h2 style="margin-top:16px">Other agents</h2><div class="card">${others.map((w) => `<div class="agent"><span class="ad ${w.live === "live" ? "live" : "other"}"></span><div style="flex:1"><div class="t">${esc(w.title)}</div><div class="w">${esc(w.workspace)} \xB7 ${esc(w.live)}</div></div>${agentLink(w)}</div>`).join("")}</div>` : "";
-    const linked = p.issues === null && !p.tracker_project && !p.tracker_url;
-    const logHtml = [...p.log].reverse().map((l) => {
-      const m = l.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})?\s*(.*)$/);
-      return `<li>${m && m[2] ? `<time>${m[2]}</time>` : ""}${linkify(m ? m[3] : l)}</li>`;
+  function prRow(project, number) {
+    const pr = project.prs.find((p) => String(p.number) === number);
+    return `<div class="pr">${prPill(number, project.repo)}${pr ? prPills(pr) : ""}</div>` + (pr?.title ? link2(prUrl(number, project.repo), esc(pr.title), "prtitle") : "") + (pr?.release ? releaseLink(pr.release) : "");
+  }
+  function agentRow(worker, title, detail) {
+    return `<div class="agent"><span class="ad ${worker.live === "live" ? "live" : "other"}"></span>
+      <div style="flex:1"><div class="t">${esc(title)}</div><div class="w">${esc(detail)}</div></div>
+      ${agentLink(worker)}</div>`;
+  }
+  function itemAgent(worker) {
+    const title = worker.title.split(":").slice(1).join(":").trim() || worker.title;
+    return agentRow(worker, title, worker.idle ? "idle (kept)" : worker.live);
+  }
+  function progress(item) {
+    const { _latest: latest, _session: session } = item;
+    return `<div class="wait">${linkify(item["Waiting for"])}</div>` + (latest ? `<div class="latest"><time>${esc(shortTime(latest.at))}</time> ${linkify(latest.text.slice(0, 280))}</div>` : "") + (session ? sessionActivity(session) : "");
+  }
+  function issueRow(project, item) {
+    return `<div>${boardKeys(project, item).map((key) => issueLink(key, project.repo)).join(" ")}</div>`;
+  }
+  function itemCard(project, item) {
+    const phase = item._phase, id = esc(item.Item), early = steps.isEarly(phase.phase);
+    const open = !steps.isLive(phase.phase);
+    const agents = project.workers.filter((w) => w.item === item.Item);
+    const numbers = prNumbers(item.PR);
+    const prs = numbers.map((number) => prRow(project, number)).join("") || emptyNote("No PR yet.");
+    const workspace = String(item.Worktree || item["Orca workspace (branch)"] || "").split("/").pop();
+    const showIssues = open && (early || phase.side) && boardKeys(project, item).length;
+    return `<div class="box">
+      <div class="top">
+        <span class="name" data-item="${id}" title="${id}">${esc(taskTitle(project, item))}</span>
+        ${steps.phasePill(item.Phase, phase)}${item._cost ? costPill(item._cost) : ""}
+        <span style="margin-left:auto">${orcaLink(item._path)}</span></div>
+      ${steps.pipeline(phase, item)}
+      ${phase.phase === "OWNER_TRY" ? humanTestLinks(project, item) : ""}
+      ${open ? progress(item) : ""}
+      ${item.ship_blockers?.length ? shipBlockers(item) : ""}
+      ${numbers.length || !early ? section("Pull request", prs) : ""}
+      ${open && agents.length ? section("Agents", agents.map(itemAgent).join("")) : ""}
+      ${item._shots?.length ? shots.shotBox(project, item) : ""}
+      ${item._plans?.length ? section("Plans and reviews", planLinks(project, item)) : ""}
+      ${showIssues ? section("Issues", issueRow(project, item)) : ""}
+      ${open && workspace ? `<div class="ws">workspace \xB7 ${esc(workspace.slice(0, 60))}</div>` : ""}
+    </div>`;
+  }
+  function activityLog(lines) {
+    return [...lines].reverse().map((line) => {
+      const [, time, text] = line.match(/^\d{4}-\d{2}-\d{2}\s+(\d{1,2}:\d{2})?\s*(.*)$/) || [];
+      return `<li>${time ? `<time>${time}</time>` : ""}${linkify(text ?? line)}</li>`;
     }).join("");
+  }
+  function boardIssues(project) {
+    const titles = /* @__PURE__ */ new Map();
+    for (const item of project.items)
+      for (const key of boardKeys(project, item))
+        if (!titles.has(key)) titles.set(key, taskTitle(project, item));
+    return [...titles].map(([key, title]) => `<div class="issue">${issueLink(key, project.repo, "k")}<span class="ti">${esc(title)}</span></div>`).join("") || emptyNote("No issues linked on this board.");
+  }
+  function trackerIssues({ issues }) {
+    if (issues === null) return emptyNote("The tracker cannot be read now.");
+    return (issues || []).map(({ state, url, key, title }) => `<div class="issue ${["DONE", "CANCELED"].includes(state) ? "done" : ""}">${link2(url, esc(key), "k")}
+        <span class="ti">${esc(title)}</span>${issuePill(state)}</div>`).join("") || emptyNote("No issues in the tracker project.");
+  }
+  function projectHtml(project) {
+    const items = project.items.filter((item) => !item._in_history && item._phase.phase !== "DONE");
+    const names = new Set(items.map((item) => item.Item));
+    const others = project.workers.filter((w) => !names.has(w.item));
+    const noTracker = project.issues === null && !project.tracker_project && !project.tracker_url;
     return `<div class="project">
-        <div class="boxes">${cards}</div>
-        ${othersHtml}
-        <div class="grid" style="margin-top:16px">
-          <div><h2>Recent activity</h2><ul class="log">${logHtml}</ul></div>
-          <div><h2>${linked ? "Issues on this board" : "All tracker issues"}</h2><div class="card issues">${trackerIssues(p, linked)}</div></div>
-        </div></div>`;
+      <div class="boxes">${items.map((item) => itemCard(project, item)).join("") || emptyNote("No items.")}</div>
+      ${others.length ? `<h2 style="margin-top:16px">Other agents</h2><div class="card">
+        ${others.map((w) => agentRow(w, w.title, `${w.workspace} \xB7 ${w.live}`)).join("")}</div>` : ""}
+      <div class="grid" style="margin-top:16px">
+        <div><h2>Recent activity</h2><ul class="log">${activityLog(project.log)}</ul></div>
+        <div><h2>${noTracker ? "Issues on this board" : "All tracker issues"}</h2>
+          <div class="card issues">${noTracker ? boardIssues(project) : trackerIssues(project)}</div></div>
+      </div></div>`;
   }
   return { projectHtml, taskTitle };
 }
 
 // ../bin/ui/releases.js
+var appId = (app) => `${app.repo}/${app.key}`;
+var releaseKey = (app) => "release:" + appId(app);
+var rollbackKey = (app) => "rollback:" + appId(app);
+var shortSha = (sha) => sha.slice(0, 10);
+var runLink = (url, label = "run \u2197") => link2(url, label, "pill p-mute");
+var warningRows = (warnings) => warnings.length ? `<div>${warnings.map((text) => `<div class="warn">\u26A0 ${esc(text)}</div>`).join("")}</div>` : "";
+var warningText = (warnings) => warnings.length ? "\n\nWarnings:\n" + warnings.map((text) => "  \u26A0 " + text).join("\n") : "";
+var prText = (prs) => prs.map((pr) => `  #${pr.number || shortSha(pr.sha)} ${pr.title} (${pr.author})`).join("\n") || "  (no PR under the app paths; the run ships other changes)";
 function createReleases({ confirm, snapshot, links, clicks }) {
-  const { prNum, shaLink } = links, { perform, results, resultState } = clicks;
-  const aid = (a) => `${a.repo}/${a.key}`;
+  const { prNum, shaLink } = links, { perform, busy, resultState } = clicks;
+  const releases = () => snapshot().releases || [];
   function shipWarnings(app, prs) {
-    const out = [];
-    const migrations = prs.flatMap((p) => p.migrations || []);
-    if (migrations.length) out.push(`DB migration added: ${migrations.map((m) => m.split("/").slice(-3).join("/")).join(", ")}`);
-    const schema = prs.filter((p) => p.schema);
-    if (schema.length) out.push(`API schema changes in ${schema.map((p) => "#" + (p.number || p.sha.slice(0, 10))).join(", ")}: release the other apps after this`);
-    const first = [...new Set(prs.flatMap((p) => p.deploy_first || []))];
-    const firstApp = (snapshot().releases || []).find((x) => x.repo === app.repo && x.deploy_first);
-    if (first.length) out.push(`Release ${firstApp ? firstApp.name : "the deploy-first app"} first: this build needs the API schema change of ${first.map((n) => "#" + n).join(", ")}, which is not live yet`);
-    return out;
+    const warnings = [];
+    const migrations = prs.flatMap((pr) => pr.migrations || []).map((file) => file.split("/").slice(-3).join("/"));
+    if (migrations.length) warnings.push(`DB migration added: ${migrations.join(", ")}`);
+    const schema = prs.filter((pr) => pr.schema).map((pr) => "#" + (pr.number || shortSha(pr.sha)));
+    if (schema.length)
+      warnings.push(`API schema changes in ${schema.join(", ")}: release the other apps after this`);
+    const needed = [...new Set(prs.flatMap((pr) => pr.deploy_first || []))].map((number) => "#" + number);
+    if (needed.length) {
+      const first = releases().find((other) => other.repo === app.repo && other.deploy_first);
+      warnings.push(`Release ${first ? first.name : "the deploy-first app"} first: this build needs the API schema change of ${needed.join(", ")}, which is not live yet`);
+    }
+    return warnings;
   }
-  function renderReleases(apps) {
-    const el = document.getElementById("rellist");
-    el.innerHTML = apps.map((a) => {
-      if (a.error) return `<div class="card rel"><div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span></div><div class="warn">Cannot read: ${esc(a.error)}</div></div>`;
-      const prs = a.prs || [];
-      const latestShips = prs.filter((p) => (a.latest_ships || []).includes(p.sha));
-      const seenRuns = /* @__PURE__ */ new Set();
-      const latestRow = a.latest ? prs.findIndex((p) => p.run?.run_id === a.latest.run_id) : -1;
-      const off = results.get("release:" + aid(a))?.busy ? "disabled" : "";
-      const latestButton = `<button class="go" data-latest="1" ${off}>Release latest</button>`;
-      function releaseControl(p, i) {
-        if (i === latestRow) return latestButton;
-        const run = p.run?.run_id;
-        if (!run || run === a.latest?.run_id || seenRuns.has(run))
-          return `<span class="why">${esc(p.no_run || "")}</span>`;
-        seenRuns.add(run);
-        return `<button class="go small" data-upto="${i}" ${off}>Release up to here</button>`;
-      }
-      const rows = prs.map((p, i) => `<div class="relpr" data-i="${i}">
-          <div><div class="t">${esc(readableTitle(p.title))} ${prNum(p.number, a.repo)}</div>
-            <div class="m">${esc(p.author)} \xB7 merged ${ago(p.merged)} \xB7 ${shaLink(p.sha, a.repo)}</div>
-            ${((w) => w.length ? `<div>${w.map((x) => `<div class="warn">\u26A0 ${esc(x)}</div>`).join("")}</div>` : "")(shipWarnings(a, [p]))}</div>
-          <div class="acts">${releaseControl(p, i)}</div></div>`).join("");
-      return `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span>
-          <span class="pill ${prs.length ? "p-warn" : "p-ok"}">${prs.length ? prs.length + " unreleased PR" + (prs.length === 1 ? "" : "s") : "up to date"}</span></div>
-        <div class="live"><b>Live now</b> ${shaLink(a.live.sha, a.repo)} \xB7 ${ago(a.live.at)} \xB7 ${prNum(a.live.number, a.repo)} ${esc(readableTitle(a.live.title))}
-          ${a.live.url ? `<a class="pill p-mute" href="${linkTarget(a.live.url)}" target="_blank">run \u2197</a>` : ""}</div>
-        ${(a.deploying || []).map((x) => `<div class="live"><span class="pill p-info">deploying now</span> ${shaLink(x.sha, a.repo)} <a class="pill p-mute" href="${linkTarget(x.url)}" target="_blank">run \u2197</a></div>`).join("")}
-        <div class="latest">${a.latest ? `${latestRow < 0 ? latestButton : ""}
-             <span class="m">ships ${latestShips.length} PR${latestShips.length === 1 ? "" : "s"} \xB7 ${shaLink(a.latest.sha, a.repo)}</span>
-             <a class="pill p-mute" href="${linkTarget(a.latest.url)}" target="_blank">waiting run \u2197</a>` : `<span class="m">${prs.length ? "No deploy run waits for approval yet." : "Nothing to release."}</span>`}${resultState("release:" + aid(a))}</div>
-        ${rows}</div>`;
-    }).join("") || '<div class="card muted"><span class="spin" aria-hidden="true"></span>Loading the deploys from GitHub\u2026</div>';
-    document.getElementById("rollback").innerHTML = apps.filter((a) => !a.error).map((a) => `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="m">"Rollback" removes that deploy and every newer one: it re-runs the production deploy just before it, which then waits for your approval like any production deploy. Other environments are not touched.</span></div>
-        ${(a.history || []).map((h) => `<div class="relpr">
-          <div><div class="t">${shaLink(h.sha, a.repo)} ${prNum(h.number, a.repo)} ${esc(h.title)}</div>
-            <div class="m">went live ${ago(h.at)}${h.url ? ` \xB7 <a href="${linkTarget(h.url)}" target="_blank">run \u2197</a>` : ""}</div>
-            ${h.removes.length ? `<div class="m">removes ${h.removes.length} PR${h.removes.length === 1 ? "" : "s"}:<br>${h.removes.map((u) => `${prNum(u.number, a.repo)} ${esc(u.title)}`).join("<br>")}</div>` : ""}
-            ${h.warnings.length ? `<div>${h.warnings.map((w) => `<div class="warn">\u26A0 ${esc(w)}</div>`).join("")}</div>` : ""}</div>
-          <div class="acts">${h.can_rerun ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get("rollback:" + aid(a))?.busy ? "disabled" : ""}>Rollback</button>` : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join("") || '<div class="m">No earlier successful production deploy found.</div>'}
-        <div class="latest">${resultState("rollback:" + aid(a))}</div></div>`).join("");
+  const latestButton = (app) => `<button class="go" data-latest="1" ${busy(releaseKey(app)) ? "disabled" : ""}>Release latest</button>`;
+  function releaseControl(app, index) {
+    const { run, no_run: reason } = app.prs[index], id = run?.run_id;
+    const isNewest = id && app.prs.findIndex((pr) => pr.run?.run_id === id) === index;
+    if (!isNewest) return `<span class="why">${esc(reason)}</span>`;
+    if (id === app.latest?.run_id) return latestButton(app);
+    return `<button class="go small" data-upto="${index}" ${busy(releaseKey(app)) ? "disabled" : ""}>Release up to here</button>`;
   }
-  const relApp = (id) => (snapshot().releases || []).find((a) => aid(a) === id);
-  function shipList(prs) {
-    return prs.map((p) => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join("\n") || "  (no PR under the app paths; the run ships other changes)";
+  function prRow(app, pr, index) {
+    return `<div class="relpr" data-i="${index}">
+      <div><div class="t">${esc(readableTitle(pr.title))} ${prNum(pr.number, app.repo)}</div>
+        <div class="m">${esc(pr.author)} \xB7 merged ${ago(pr.merged)} \xB7 ${shaLink(pr.sha, app.repo)}</div>
+        ${warningRows(shipWarnings(app, [pr]))}</div>
+      <div class="acts">${releaseControl(app, index)}</div></div>`;
   }
-  async function postRelease(action, app, runId, question, label) {
-    const { key, repo, revision } = app;
+  function latestRun(app) {
+    const { latest, prs, repo } = app;
+    if (!latest)
+      return `<span class="m">${prs.length ? "No deploy run waits for approval yet." : "Nothing to release."}</span>`;
+    const inList = prs.some((pr) => pr.run?.run_id === latest.run_id);
+    const ships = prs.filter((pr) => app.latest_ships.includes(pr.sha)).length;
+    return `${inList ? "" : latestButton(app)}
+      <span class="m">ships ${plural(ships, "PR")} \xB7 ${shaLink(latest.sha, repo)}</span>
+      ${runLink(latest.url, "waiting run \u2197")}`;
+  }
+  function appCard(app) {
+    const { name, environment, error, live, prs, repo } = app;
+    const title = `<h3>${esc(name)}</h3><span class="pid">${esc(environment)}</span>`;
+    if (error)
+      return `<div class="card rel"><div class="relhead">${title}</div>
+        <div class="warn">Cannot read: ${esc(error)}</div></div>`;
+    const deploying = (app.deploying || []).map((run) => `<div class="live">${pill("p-info", "deploying now")} ${shaLink(run.sha, repo)} ${runLink(run.url)}</div>`);
+    return `<div class="card rel" data-app="${esc(appId(app))}">
+      <div class="relhead">${title}
+        ${prs.length ? pill("p-warn", plural(prs.length, "unreleased PR")) : pill("p-ok", "up to date")}</div>
+      <div class="live"><b>Live now</b> ${shaLink(live.sha, repo)} \xB7 ${ago(live.at)} \xB7 ${prNum(live.number, repo)}
+        ${esc(readableTitle(live.title))} ${live.url ? runLink(live.url) : ""}</div>
+      ${deploying.join("")}
+      <div class="latest">${latestRun(app)}${resultState(releaseKey(app))}</div>
+      ${prs.map((pr, index) => prRow(app, pr, index)).join("")}</div>`;
+  }
+  function deployRow(app, deploy) {
+    const removed = deploy.removes.map((pr) => `${prNum(pr.number, app.repo)} ${esc(pr.title)}`);
+    const button = `<button class="go small back" data-rollback="${esc(deploy.run_id)}" ${busy(rollbackKey(app)) ? "disabled" : ""}>Rollback</button>`;
+    return `<div class="relpr">
+      <div><div class="t">${shaLink(deploy.sha, app.repo)} ${prNum(deploy.number, app.repo)} ${esc(deploy.title)}</div>
+        <div class="m">went live ${ago(deploy.at)}${deploy.url ? " \xB7 " + link2(deploy.url, "run \u2197", "") : ""}</div>
+        ${removed.length ? `<div class="m">removes ${plural(removed.length, "PR")}:<br>${removed.join("<br>")}</div>` : ""}
+        ${warningRows(deploy.warnings)}</div>
+      <div class="acts">${deploy.can_rerun ? button : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`;
+  }
+  function rollbackCard(app) {
+    const rows = (app.history || []).map((deploy) => deployRow(app, deploy)).join("");
+    return `<div class="card rel" data-app="${esc(appId(app))}">
+      <div class="relhead"><h3>${esc(app.name)}</h3><span class="m">"Rollback" removes that deploy and every newer one:
+        it re-runs the production deploy just before it, which then waits for your approval like any production deploy.
+        Other environments are not touched.</span></div>
+      ${rows || '<div class="m">No earlier successful production deploy found.</div>'}
+      <div class="latest">${resultState(rollbackKey(app))}</div></div>`;
+  }
+  function renderReleases() {
+    document.getElementById("rellist").innerHTML = releases().map(appCard).join("") || `<div class="card muted">${SPIN}Loading the deploys from GitHub\u2026</div>`;
+    document.getElementById("rollback").innerHTML = releases().filter((app) => !app.error).map(rollbackCard).join("");
+  }
+  const appOf = (el) => releases().find((app) => appId(app) === el.closest(".rel").dataset.app);
+  function shippedBy(button, app) {
+    return button.dataset.latest ? app.prs.filter((pr) => app.latest_ships.includes(pr.sha)) : app.prs.slice(Number(button.dataset.upto));
+  }
+  async function startRun(action, key, app, runId, question, label, pending) {
+    const { repo, revision } = app;
     if (await confirm(question, label))
-      await perform(
-        `${action}:${aid(app)}`,
-        action === "release" ? "approving\u2026" : "starting the re-run\u2026",
-        "/" + action,
-        { app: key, repo, run_id: runId, revision }
-      );
+      await perform(key, pending, "/" + action, { app: app.key, repo, run_id: runId, revision });
   }
-  function releaseQuestion(a, prs) {
-    const warns = shipWarnings(a, prs);
-    return `Release ${a.name} to production (${a.environment})?
+  onClick("#rellist button", (button) => {
+    const app = appOf(button), prs = shippedBy(button, app);
+    const run = button.dataset.latest ? app.latest : prs[0].run;
+    const question = `Release ${app.name} to production (${app.environment})?
 
 These PRs ship:
-${shipList(prs)}` + (warns.length ? `
-
-Warnings:
-${warns.map((w) => "  \u26A0 " + w).join("\n")}` : "");
-  }
-  function releaseLatest(key) {
-    const a = relApp(key);
-    postRelease("release", a, a.latest.run_id, releaseQuestion(a, a.prs.filter((p) => a.latest_ships.includes(p.sha))), "Release to production");
-  }
-  function releaseUpTo(key, i) {
-    const a = relApp(key);
-    postRelease("release", a, a.prs[i].run.run_id, releaseQuestion(a, a.prs.slice(i)), "Release to production");
-  }
-  function rollBack(key, runId) {
-    const a = relApp(key), h = a.history.find((x) => x.run_id === runId);
-    const q = `Roll back ${h.title} on ${a.name}?
+${prText(prs)}` + warningText(shipWarnings(app, prs));
+    startRun("release", releaseKey(app), app, run.run_id, question, "Release to production", "approving\u2026");
+  });
+  onClick("[data-rollback]", (button) => {
+    const app = appOf(button), runId = Number(button.dataset.rollback);
+    const deploy = app.history.find((entry) => entry.run_id === runId);
+    const removed = deploy.removes.map((pr) => `  #${pr.number} ${pr.title}`).join("\n");
+    const question = `Roll back ${deploy.title} on ${app.name}?
 
 This removes:
-${h.removes.map((u) => `  #${u.number} ${u.title}`).join("\n") || "  (no PR under the app paths)"}
+${removed || "  (no PR under the app paths)"}
 
-It re-runs the production deploy of ${h.target_sha.slice(0, 10)}, which then waits for your approval in GitHub like any production deploy.` + (h.warnings.length ? `
-
-Warnings:
-${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
-    postRelease("rollback", a, runId, q, "Start rollback");
+It re-runs the production deploy of ${shortSha(deploy.target_sha)}, which then waits for your approval in GitHub like any production deploy.` + warningText(deploy.warnings);
+    startRun("rollback", rollbackKey(app), app, runId, question, "Start rollback", "starting the re-run\u2026");
+  });
+  onClick(".relhead .jump", () => document.getElementById("rollback-title").scrollIntoView());
+  function markShips(button, on) {
+    const app = appOf(button), ships = shippedBy(button, app);
+    button.closest(".rel").querySelectorAll(".relpr").forEach((row) => row.classList.toggle("ships", on && ships.includes(app.prs[row.dataset.i])));
   }
-  document.addEventListener("mouseover", (e) => {
-    const b = e.target.closest("#rellist button");
-    if (!b) return;
-    const card = b.closest(".rel"), a = relApp(card.dataset.app);
-    card.querySelectorAll(".relpr").forEach((r) => r.classList.toggle(
-      "ships",
-      b.dataset.latest ? a.latest_ships.includes(a.prs[+r.dataset.i].sha) : +r.dataset.i >= +b.dataset.upto
-    ));
-  });
-  document.addEventListener("mouseout", (e) => {
-    const b = e.target.closest("#rellist button");
-    if (b) b.closest(".rel").querySelectorAll(".relpr.ships").forEach((r) => r.classList.remove("ships"));
-  });
-  return { renderReleases, releaseLatest, releaseUpTo, rollBack };
+  for (const [event, on] of [["mouseover", true], ["mouseout", false]])
+    document.addEventListener(event, (e) => {
+      const button = e.target.closest("#rellist button");
+      if (button) markShips(button, on);
+    });
+  return { renderReleases };
 }
 
 // ../bin/ui/replies.js
 function createReplies({ post, redraw, snapshot }) {
-  const needKey = (e) => JSON.stringify([e.project || "", e.ids]);
+  const needKey = (need) => JSON.stringify([need.project || "", need.ids]);
   const answered = /* @__PURE__ */ new Set();
-  function resolveBox(d, e) {
-    const agent = e.agent;
-    const tip = "reply-tip-" + encodeURIComponent(needKey(e));
-    return `<div class="resolve" data-need="${esc(needKey(e))}" data-revision="${esc(e.revision)}">
-      <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send" placeholder="Reply to ${agent ? "agent and dispatcher" : "dispatcher"}">
+  const sending = /* @__PURE__ */ new Set(), errors = /* @__PURE__ */ new Map(), drafts = /* @__PURE__ */ new Map();
+  const isOpen = (need) => !answered.has(needKey(need));
+  function forgetAnswered(needs) {
+    const listed = new Set(needs.map(needKey));
+    for (const key of answered) if (!listed.has(key)) answered.delete(key);
+  }
+  function resolveBox(need) {
+    const key = needKey(need), tip = "reply-tip-" + encodeURIComponent(key);
+    const requests = need.ids.length > 1 ? `all ${need.ids.length} requests` : "this request";
+    const reader = need.agent ? "agent and dispatcher" : "dispatcher";
+    return `<div class="resolve" data-need="${esc(key)}" data-revision="${esc(need.revision)}">
+      <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send"
+        placeholder="Reply to ${reader}">
       <span class="reply-action">
         <button class="respond" aria-describedby="${tip}" disabled>Respond</button>
-        <span class="reply-tip" id="${tip}" role="tooltip">Respond or press Enter to send your reply and clear ${e.ids.length > 1 ? "all " + e.ids.length + " requests" : "this request"}. The agent will ask again if needed.</span>
+        <span class="reply-tip" id="${tip}" role="tooltip">
+          Respond or press Enter to send your reply and clear ${requests}. The agent will ask again if needed.</span>
       </span>
       <button class="close">Mark resolved</button>
       <span class="rstate" role="status"></span></div>`;
   }
-  document.addEventListener("input", (e) => {
-    if (e.target.matches(".resolve input")) {
-      const box = e.target.closest(".resolve");
-      delete box.dataset.changed;
-      replyErrors.delete(box.dataset.need);
-      replyState(box);
-    }
-  });
-  const waiting = (el, text) => {
-    el.innerHTML = SPIN + esc(text);
-  };
-  const sending = /* @__PURE__ */ new Set(), replyErrors = /* @__PURE__ */ new Map();
-  function replyState(box) {
-    const field = box.querySelector("input"), busy = sending.has(box.dataset.need);
+  function updateBox(box) {
+    const field = box.querySelector("input"), status = box.querySelector(".rstate");
+    const respond = box.querySelector(".respond"), close = box.querySelector(".close");
+    const { need: key, changed } = box.dataset, busy = sending.has(key), error = errors.get(key);
     field.disabled = busy || !!(snapshot().dry || snapshot().syncing);
-    const changed = !!box.dataset.changed;
-    box.querySelector(".respond").disabled = field.disabled || changed || !field.value.trim();
-    const status = box.querySelector(".rstate"), error = replyErrors.get(box.dataset.need);
-    status.classList.toggle("bad", !!error);
-    status.textContent = changed ? "Request or recipient changed. Check and edit your reply before sending." : error || "";
-    const close = box.querySelector(".close");
-    close.disabled = field.disabled || changed;
+    close.disabled = field.disabled || !!changed;
+    respond.disabled = close.disabled || !field.value.trim();
     close.textContent = field.value.trim() ? "Send & resolve" : "Mark resolved";
-    if (busy) waiting(status, "Sending\u2026");
+    status.classList.toggle("bad", !!error);
+    if (busy) status.innerHTML = SPIN + "Sending\u2026";
+    else status.textContent = changed ? "Request or recipient changed. Check and edit your reply before sending." : error || "";
   }
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || !e.target.matches?.(".resolve input")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!e.repeat) answerNeed(e.target.closest(".resolve"), "respond");
-  }, true);
-  async function answerNeed(box, action) {
-    const { need: key, revision, changed } = box.dataset;
-    const field = box.querySelector("input"), note = field.value;
+  async function answer(box, action) {
+    const { need: key, revision, changed } = box.dataset, field = box.querySelector("input"), note = field.value;
     if (changed || field.disabled || sending.has(key) || action === "respond" && !note.trim()) return;
     const [project, ids] = JSON.parse(key);
+    const currentBox = () => [...document.querySelectorAll(".resolve")].find((el) => el.dataset.need === key);
     sending.add(key);
-    replyErrors.delete(key);
-    replyState(box);
-    const findBox = () => [...document.querySelectorAll(".resolve")].find((el) => el.dataset.need === key);
+    errors.delete(key);
+    updateBox(box);
     try {
-      const r = await post("/" + action, { ids, project, note, revision });
-      if (!r.ok) {
-        replyErrors.set(key, r.status < 500 ? await r.text() : "Could not confirm delivery. Check before retrying.");
+      const response = await post("/" + action, { ids, project, note, revision });
+      if (!response.ok) {
+        errors.set(key, response.status < 500 ? await response.text() : "Could not confirm delivery. Check before retrying.");
         return;
       }
-      drafts.delete(fieldKey(field));
-      const current = findBox();
+      drafts.delete(draftKey(field));
+      const current = currentBox();
       if (current) current.querySelector("input").value = "";
       answered.add(key);
       redraw();
     } catch {
-      replyErrors.set(key, "Delivery unconfirmed. Check before retrying.");
+      errors.set(key, "Delivery unconfirmed. Check before retrying.");
     } finally {
       sending.delete(key);
-      const current = findBox();
-      if (current) replyState(current);
+      const current = currentBox();
+      if (current) updateBox(current);
     }
   }
-  function fieldKey(f) {
-    const box = f.closest("[data-need]");
-    return box ? "resolve:" + box.dataset.need : f.dataset.n ? "note:" + f.dataset.n : null;
+  onClick(".resolve .respond", (button) => answer(button.closest(".resolve"), "respond"));
+  onClick(".resolve .close", (button) => answer(button.closest(".resolve"), "resolve"));
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || !e.target.matches?.(".resolve input")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) answer(e.target.closest(".resolve"), "respond");
+  }, true);
+  document.addEventListener("input", (e) => {
+    const box = e.target.closest(".resolve");
+    if (!box) return;
+    delete box.dataset.changed;
+    errors.delete(box.dataset.need);
+    updateBox(box);
+  });
+  function draftKey(field) {
+    const { need } = field.closest("[data-need]")?.dataset || {};
+    return need ? "resolve:" + need : field.dataset.n ? "note:" + field.dataset.n : null;
   }
-  const drafts = /* @__PURE__ */ new Map();
+  const textFields = () => [...document.querySelectorAll("input[type=text], textarea")].filter(draftKey);
   function keepTyping(render) {
     let focus = null;
-    document.querySelectorAll("input[type=text], textarea").forEach((f) => {
-      const k = fieldKey(f);
-      if (!k) return;
-      if (f.value) {
-        if (!f.closest("[data-changed]")) drafts.set(k, { value: f.value, revision: f.closest(".resolve")?.dataset.revision });
-      } else drafts.delete(k);
-      if (f === document.activeElement) focus = { k, start: f.selectionStart, end: f.selectionEnd };
-    });
+    for (const field of textFields()) {
+      const key = draftKey(field);
+      if (!field.value) drafts.delete(key);
+      else if (!field.closest("[data-changed]"))
+        drafts.set(key, { value: field.value, revision: field.closest(".resolve")?.dataset.revision });
+      if (field === document.activeElement) focus = { key, start: field.selectionStart, end: field.selectionEnd };
+    }
     render();
-    document.querySelectorAll("input[type=text], textarea").forEach((f) => {
-      const k = fieldKey(f);
-      if (!k) return;
-      const draft = drafts.get(k), box = f.closest(".resolve");
-      if (draft && !f.value) f.value = draft.value;
+    for (const field of textFields()) {
+      const key = draftKey(field), draft = drafts.get(key), box = field.closest(".resolve");
+      if (draft && !field.value) field.value = draft.value;
       if (box && draft && draft.revision !== box.dataset.revision) box.dataset.changed = "true";
-      if (box) replyState(box);
-      if (focus && focus.k === k) {
-        f.focus();
-        f.setSelectionRange(focus.start, focus.end);
+      if (box) updateBox(box);
+      if (focus?.key === key) {
+        field.focus();
+        field.setSelectionRange(focus.start, focus.end);
       }
-    });
+    }
   }
-  return { needKey, answered, resolveBox, answerNeed, keepTyping };
+  return { isOpen, forgetAnswered, resolveBox, keepTyping };
 }
 
 // ../bin/ui/review-check.js
@@ -2663,173 +2724,210 @@ function reviewCheck(fetch) {
 }
 
 // ../bin/ui/reviews.js
+var approveKey = (number, head) => `approve:${number}:${head ?? ""}`;
+var isDone = (phase) => /DONE/.test(phase || "");
+var isReady = (phase) => /READY/.test(phase || "");
+function reviewStatus(phase) {
+  const text = String(phase || "").toUpperCase();
+  if (isReady(text)) return "ready for you";
+  if (/QA|TEST|REDO/.test(text)) return "agent is testing";
+  if (/PREPAR|QUEUED|SETUP|START/.test(text)) return "preparing";
+  if (/APPROVED/.test(text)) return "";
+  return words(text);
+}
+var lineCount = (file) => `<span class="add">+${file.add}</span> <span class="del">-${file.del}</span>`;
+function orderedGuide(guide) {
+  const rank = (part) => /^## What (the PR )?change/i.test(part) ? 0 : /^## (My take|First look)/i.test(part) ? 1 : 2;
+  const parts = guide.replace(/^(Test here|Simulator):.*\n+/gm, "").split(/^(?=## )/m);
+  return parts.filter((part) => part.startsWith("## ")).sort((a, b) => rank(a) - rank(b)).join("").replace(/^## My take \(for [^)]*\)/m, "## My take");
+}
+function recheckVerdict(guide) {
+  const verdict = String(guide || "").match(/^Recheck:\s*(.+)$/m)?.[1];
+  if (!verdict) return '<div class="m">The agent is judging whether a re-check is worth it\u2026</div>';
+  const worth = /worth/i.test(verdict) && !/not needed/i.test(verdict);
+  const reason = verdict.replace(/^(worth it|not needed)\s*[—-]\s*/i, "");
+  return `<div class="verdict ${worth ? "bad" : "ok"}">${worth ? "\u27F3 Re-check: " : "\u2713 No re-check needed: "}${esc(reason)}</div>`;
+}
+function changedSinceApproval({ since, guide }) {
+  const commits = since.commits.map(({ sha, merge, title, author }) => `<div>${esc(sha)}
+    ${merge ? '<span class="m">merged the base branch into the branch (no own change)</span>' : esc(title)}
+    <span class="m">${esc(author)}</span></div>`);
+  const files = since.files.map((file) => `${esc(file.path)} ${lineCount(file)}`);
+  return `<div class="since"><b>Changed since your approval</b> \xB7 ${link2(since.url, "diff since approval \u2197", "")}
+    ${recheckVerdict(guide)}
+    <div class="files">${commits.join("")}</div>
+    <div class="files m">${files.join("<br>")}</div></div>`;
+}
 function createReviews({ confirm, snapshot, links, clicks, shots }) {
-  const { ghBase, prUrl, orcaLink, humanTestLinks, talkLinks } = links, { perform, results, resultState } = clicks;
-  const { shotTiles, shotHeading } = shots;
-  function fitReviewShots(button) {
-    const grid = button.previousElementSibling;
-    const tracks = getComputedStyle(grid).gridTemplateColumns;
-    if (!tracks || tracks === "none") return;
-    const columns = tracks.split(" ").length;
-    const expanded = button.getAttribute("aria-expanded") === "true";
-    const extra = grid.children.length - columns;
-    [...grid.children].forEach((a, i) => {
-      a.hidden = !expanded && i >= columns;
-    });
-    button.hidden = extra <= 0;
-    if (extra > 0) button.textContent = expanded ? "Show first row" : "Show " + extra + " more";
-  }
-  const reviewGridObserver = new ResizeObserver((entries) => {
-    for (const { target, contentRect } of entries)
-      if (contentRect.width && target.isConnected) fitReviewShots(target.nextElementSibling);
-  });
-  function reviewGuide(r) {
-    if (!r.guide) return '<p class="muted">The short summary of the PR comes in a minute.</p>';
-    const body = r.guide.replace(/^(Test here|Simulator):.*\n+/gm, "");
-    const parts = body.split(/^(?=## )/m), head = parts[0].startsWith("## ") ? "" : parts.shift();
-    const rank = (t) => /^## What (the PR )?change/i.test(t) ? 0 : /^## (My take|First look)/i.test(t) ? 1 : 2;
-    const ordered = parts.map((t, i) => [rank(t), i, t]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]).join("");
-    const html2 = renderMarkdown(ordered.replace(/^## My take \(for [^)]*\)/m, "## My take"));
+  const { ghBase, prUrl, prPill, orcaLink, humanTestLinks, talkLinks } = links;
+  const { perform, busy, succeeded, resultState } = clicks;
+  const list2 = document.getElementById("revlist");
+  function reviewGuide({ guide, repo, head }) {
+    if (!guide) return '<p class="muted">The short summary of the PR comes in a minute.</p>';
     const box = document.createElement("div");
-    box.innerHTML = html2;
-    box.querySelectorAll("code").forEach((c) => {
-      const m = c.textContent.match(/^([\w./@()\[\]-]+\.[a-z]{1,5}):(\d+)(?:-(\d+))?$/);
-      if (m && r.head) {
-        const a = document.createElement("a");
-        a.href = `${ghBase(r.repo)}/blob/${r.head}/${m[1]}#L${m[2]}${m[3] ? "-L" + m[3] : ""}`;
-        a.target = "_blank";
-        c.replaceWith(a);
-        a.appendChild(c);
-      }
-    });
+    box.innerHTML = renderMarkdown(orderedGuide(guide));
+    if (head) for (const code of box.querySelectorAll("code")) {
+      const place = code.textContent.match(/^([\w./@()\[\]-]+\.[a-z]{1,5}):(\d+)(?:-(\d+))?$/);
+      if (!place) continue;
+      const [, file, first, last] = place, a = document.createElement("a");
+      a.href = `${ghBase(repo)}/blob/${head}/${file}#L${first}${last ? "-L" + last : ""}`;
+      a.target = "_blank";
+      code.replaceWith(a);
+      a.appendChild(code);
+    }
     return box.innerHTML;
   }
-  function reviewStatus(phase) {
-    const t = String(phase || "").toUpperCase();
-    if (/READY/.test(t)) return "ready for you";
-    if (/QA|TEST|REDO/.test(t)) return "agent is testing";
-    if (/PREPAR|QUEUED|SETUP|START/.test(t)) return "preparing";
-    if (/DONE/.test(t)) return "done";
-    if (/APPROVED/.test(t)) return "";
-    return words(t);
+  function cardState() {
+    const keys = (selector) => new Set([...list2.querySelectorAll(selector)].map((el) => el.closest("details").dataset.k));
+    const open = keys("details[open]"), closed = keys("details:not([open])");
+    const notes = new Map([...list2.querySelectorAll("textarea[data-n]")].map((field) => [field.dataset.n, field.value]));
+    return {
+      isOpen: (key, byDefault = false) => open.has(key) || byDefault && !closed.has(key),
+      allShots: keys('.review-more[aria-expanded="true"]'),
+      note: (number) => notes.get(String(number)) || ""
+    };
   }
-  function sinceVerdict(guide) {
-    const m = String(guide || "").match(/^Recheck:\s*(.+)$/m);
-    if (!m) return '<div class="m">The agent is judging whether a re-check is worth it\u2026</div>';
-    const worth = /worth/i.test(m[1]) && !/not needed/i.test(m[1]);
-    return `<div class="verdict ${worth ? "bad" : "ok"}">${worth ? "\u27F3 Re-check: " : "\u2713 No re-check needed: "}${esc(m[1].replace(/^(worth it|not needed)\s*[—-]\s*/i, ""))}</div>`;
+  function approveBox(number, head, state) {
+    const key = approveKey(number, head);
+    return `<textarea data-n="${number}" data-head="${esc(head)}"
+        placeholder="Optional comment with the approval">${esc(state.note(number))}</textarea>
+      <button ${busy(key) ? "disabled" : ""}>\u2713 Approve on GitHub</button>${resultState(key)}`;
   }
-  function renderReviews(rev) {
-    const items = rev ? rev.items.filter((it) => !/DONE/.test(it.Phase || "")) : [];
-    const el = document.getElementById("revlist");
-    reviewGridObserver.disconnect();
-    const full = new Set([...el.querySelectorAll('.review-more[aria-expanded="true"]')].map((b) => b.closest("details").dataset.k));
-    const open = new Set([...el.querySelectorAll("details[open]")].map((x) => x.dataset.k));
-    const closed = new Set([...el.querySelectorAll("details:not([open])")].map((x) => x.dataset.k));
-    const notes = Object.fromEntries([...el.querySelectorAll("textarea[data-n]")].map((t) => [t.dataset.n, t.value]));
-    el.innerHTML = items.length ? items.map((it) => {
-      const r = it._review || {}, n = r.number || String(it.PR || "").match(/\d+/)?.[0] || "";
-      const ph = String(it.Phase || "").match(/[A-Z_]{4,}/)?.[0] || it.Phase || "";
-      const url = prUrl(n, rev.repo), sent = results.get(approveKey(n, r.head)), approved = r.approved || sent?.ok;
-      const shots2 = shotTiles(rev, it);
-      const files = (r.files || []).map((f) => `<div><a href="${url}/files" target="_blank">${esc(f.path)}</a> <span class="add">+${f.add}</span> <span class="del">-${f.del}</span></div>`).join("");
-      const det = (k, title, body) => `<details data-k="${n}-${k}" ${open.has(n + "-" + k) || k === "shots" && !closed.has(n + "-" + k) ? "open" : ""}><summary>${title}</summary>${body}</details>`;
-      const expanded = open.has(n + "-all") || (!r.approved || r.since) && !closed.has(n + "-all");
-      return `<details class="card rev ${approved ? "done" : ""}" data-k="${n}-all" ${expanded ? "open" : ""}><summary class="revsum">
-        <div class="revhead"><div><div class="t">${approved ? '<span class="pill p-ok appr">\u2713 Approved</span> ' : ""}${r.since ? `<span class="pill p-warn appr">changed since your approval</span> ` : ""}${esc(r.title || it["Last event"] || it.Item)}</div>
-          <div class="m">${esc(r.author || "")} \xB7 ${esc(it.Issues || "")} \xB7 ${esc(r.branch || "")} \xB7 +${r.additions ?? "?"} \u2212${r.deletions ?? "?"} in ${(r.files || []).length} files \xB7 ${esc(it.Ports || "")}</div></div>
-          ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? "p-ok" : "p-warn"}">${esc(reviewStatus(it.Phase))}</span>` : ""}</div></summary>
-        <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it) : ""}
-          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} \u2197</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed \u2197</a>${orcaLink(it._path)}${talkLinks(snapshot(), rev, it)}</div>
-        ${shots2 ? det("shots", shotHeading(it), `<div class="shots">${shots2}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + "-shots")}"></button>`) : it._shot_pending ? '<p class="muted">Screenshots are being taken\u2026</p>' : ""}
-        ${r.since ? `<div class="since"><b>Changed since your approval</b> \xB7 <a href="${linkTarget(r.since.url)}" target="_blank">diff since approval \u2197</a>${sinceVerdict(r.guide)}
-          <div class="files">${r.since.commits.map((c) => `<div>${esc(c.sha)} ${c.merge ? '<span class="m">merged the base branch into the branch (no own change)</span>' : esc(c.title)} <span class="m">${esc(c.author || "")}</span></div>`).join("")}</div>
-          <div class="files m">${r.since.files.map((f) => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join("<br>")}</div></div>` : ""}
-        ${det("guide", "Review guide", `<div class="guide">${reviewGuide(r)}</div>`)}
-        ${files ? det("files", `Changed files \xB7 ${(r.files || []).length}`, `<div class="files">${files}</div>`) : ""}
-        <div class="approve">${approved ? '<span class="pill p-ok">\u2713 You approved this PR</span>' : `<textarea data-n="${n}" data-head="${esc(r.head)}" placeholder="Optional comment with the approval">${esc(notes[n] || "")}</textarea><button ${sent?.busy ? "disabled" : ""}>\u2713 Approve on GitHub</button>${resultState(approveKey(n, r.head))}`}</div>
-      </details>`;
-    }).join("") : '<div class="card muted">No review requests right now. When a teammate asks you to review a PR, it shows here.</div>';
-    el.querySelectorAll(".review-more").forEach((b) => reviewGridObserver.observe(b.previousElementSibling));
+  function reviewCard(project, item, state) {
+    const review = item._review || {}, { since, files = [] } = review;
+    const number = review.number || String(item.PR || "").match(/\d+/)?.[0] || "";
+    const url = prUrl(number, project.repo), status = reviewStatus(item.Phase);
+    const approved = review.approved || succeeded(approveKey(number, review.head));
+    const cardKey = number + "-all", shotsKey = number + "-shots";
+    const part = (name, title, body, byDefault) => {
+      const key = `${number}-${name}`;
+      return `<details data-k="${key}" ${state.isOpen(key, byDefault) ? "open" : ""}>
+        <summary>${title}</summary>${body}</details>`;
+    };
+    const facts = [
+      review.author,
+      item.Issues,
+      review.branch,
+      `+${review.additions ?? "?"} \u2212${review.deletions ?? "?"} in ${files.length} files`,
+      item.Ports
+    ];
+    const canTest = item._human?.url || item._human?.simulators?.length;
+    const gallery = !item._shots?.length ? item._shot_pending ? '<p class="muted">Screenshots are being taken\u2026</p>' : "" : part("shots", shots.shotHeading(item), `<div class="shots">${shots.shotTiles(project, item)}</div>
+        <button type="button" class="review-more" hidden aria-expanded="${state.allShots.has(shotsKey)}">
+        </button>`, true);
+    const fileRows = files.map((file) => `<div>${link2(url + "/files", esc(file.path), "")} ${lineCount(file)}</div>`);
+    return `<details class="card rev ${approved ? "done" : ""}" data-k="${cardKey}"
+        ${state.isOpen(cardKey, !review.approved || !!since) ? "open" : ""}>
+      <summary class="revsum"><div class="revhead">
+        <div><div class="t">${approved ? pill("p-ok appr", "\u2713 Approved") : ""}
+            ${since ? pill("p-warn appr", "changed since your approval") : ""}
+            ${esc(review.title || item["Last event"] || item.Item)}</div>
+          <div class="m">${facts.map(esc).join(" \xB7 ")}</div></div>
+        ${status ? pill(isReady(item.Phase) ? "p-ok" : "p-warn", status) : ""}</div></summary>
+      <div class="acts">${canTest ? humanTestLinks(project, item) : ""}
+        ${prPill(number, project.repo)}${link2(url + "/files", "Files changed \u2197", "pill p-info")}
+        ${orcaLink(item._path)}${talkLinks(snapshot(), project, item)}</div>
+      ${gallery}
+      ${since ? changedSinceApproval(review) : ""}
+      ${part("guide", "Review guide", `<div class="guide">${reviewGuide(review)}</div>`)}
+      ${files.length ? part("files", `Changed files \xB7 ${files.length}`, `<div class="files">${fileRows.join("")}</div>`) : ""}
+      <div class="approve">${approved ? pill("p-ok", "\u2713 You approved this PR") : approveBox(number, review.head, state)}</div>
+    </details>`;
   }
-  const approveKey = (n, head) => `approve:${n}:${head}`;
-  async function approvePr(box) {
-    const field = box.querySelector("textarea"), { n, head } = field.dataset, note = field.value;
-    if (!await confirm(`Approve PR #${n} on GitHub as you?`, "Approve on GitHub")) return;
-    const result = await perform(approveKey(n, head), "approving\u2026", `/approve?item=review-${n}`, { note, head });
-    if (result?.ok) document.querySelector(`.rev[data-k="${n}-all"]`)?.removeAttribute("open");
+  function renderReviews(project) {
+    const items = (project?.items || []).filter((item) => !isDone(item.Phase)), state = cardState();
+    gridObserver.disconnect();
+    list2.innerHTML = items.map((item) => reviewCard(project, item, state)).join("") || '<div class="card muted">No review requests right now. When a teammate asks you to review a PR, it shows here.</div>';
+    for (const button of list2.querySelectorAll(".review-more")) gridObserver.observe(button.previousElementSibling);
   }
-  return { renderReviews, fitReviewShots, approvePr };
+  function fitGallery(button) {
+    const grid = button.previousElementSibling, tracks = getComputedStyle(grid).gridTemplateColumns;
+    if (!tracks || tracks === "none") return;
+    const columns = tracks.split(" ").length, extra = grid.children.length - columns;
+    const expanded = button.getAttribute("aria-expanded") === "true";
+    [...grid.children].forEach((shot, index) => {
+      shot.hidden = !expanded && index >= columns;
+    });
+    button.hidden = extra <= 0;
+    if (extra > 0) button.textContent = expanded ? "Show first row" : `Show ${extra} more`;
+  }
+  const gridObserver = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries)
+      if (contentRect.width && target.isConnected) fitGallery(target.nextElementSibling);
+  });
+  onClick(".review-more", (button) => {
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    fitGallery(button);
+  });
+  onClick(".approve button", async (button) => {
+    const field = button.closest(".approve").querySelector("textarea");
+    const { n: number, head } = field.dataset, note = field.value;
+    if (!await confirm(`Approve PR #${number} on GitHub as you?`, "Approve on GitHub")) return;
+    const result = await perform(
+      approveKey(number, head),
+      "approving\u2026",
+      `/approve?item=review-${number}`,
+      { note, head }
+    );
+    if (result?.ok) list2.querySelector(`.rev[data-k="${number}-all"]`)?.removeAttribute("open");
+  });
+  return { renderReviews };
+}
+
+// ../bin/ui/services.js
+var portLinks = (ports) => ports.map((port) => link2(`http://localhost:${port}`, ":" + port, "port")).join(" ");
+var folderEnd = (folder) => esc((folder || "").slice(-60));
+var isStale = (server) => server.state === "STALE";
+function serverRow(server) {
+  const { ports, kind, item, project, folder, why, age_h: hours, pid } = server;
+  const [color, label] = isStale(server) ? ["p-warn", "stale"] : ["p-ok", "in use"];
+  const owner = item ? `<b>${esc(item)}</b> <span class="muted">${esc(project)}</span>` : `<span class="muted mono">${folderEnd(folder)}</span>`;
+  return `<tr class="${isStale(server) ? "stale" : ""}">
+    <td><span class="pill ${color}" title="${esc(why)}">${label}</span></td>
+    <td>${portLinks(ports)}</td><td>${esc(kind)}</td><td>${owner}</td>
+    <td class="muted">${hours} h</td><td class="muted">pid ${pid}</td></tr>`;
+}
+function containerRow({ ports, name, count, folder, age }) {
+  return `<tr><td>${pill("p-mute", "docker")}</td><td>${portLinks(ports)}</td>
+    <td>${esc(name)}${count > 1 ? ` <span class="muted">\xD7${count}</span>` : ""}</td>
+    <td class="muted mono">${folderEnd(folder)}</td><td class="muted">${esc(age)}</td><td></td></tr>`;
+}
+function createServices({ confirm, alert, clicks }) {
+  const { perform, busy } = clicks;
+  function renderServices({ services: servers = [], docker = [] }) {
+    const stale = servers.filter(isStale).length;
+    const containers = docker.reduce((sum, group) => sum + group.count, 0);
+    const cleanup = stale ? `<button class="relbtn" data-cleanup ${busy("freeports") ? "disabled" : ""}>${DOT}Free ${plural(stale, "stale port")}</button>` : pill("p-ok", "no stale dev servers");
+    const noServer = '<tr><td colspan=6 class="muted">No local dev server is running.</td></tr>';
+    document.getElementById("services").innerHTML = `<div class="card svc">
+      <div class="svchead">
+        <span>${plural(servers.length, "dev server")} \xB7 ${plural(containers, "Docker container")}</span>
+        ${cleanup}</div>
+      <table>${servers.map(serverRow).join("") || noServer}${docker.map(containerRow).join("")}</table></div>`;
+  }
+  onClick("[data-cleanup]", async () => {
+    if (!await confirm("Stop the stale development servers listed here?", "Free ports")) return;
+    const result = await perform("freeports", "Stopping\u2026", "/freeports");
+    if (result) await alert(result.text);
+  });
+  return { renderServices };
 }
 
 // ../bin/ui/shots.js
 function createShots({ localStorage, shotAttribute }) {
-  const SHOTS_CLOSED = new Set(JSON.parse(localStorage.getItem("shotsClosed") || "[]"));
-  function shotToggle(d) {
-    d.open ? SHOTS_CLOSED.delete(d.dataset.sk) : SHOTS_CLOSED.add(d.dataset.sk);
-    localStorage.setItem("shotsClosed", JSON.stringify([...SHOTS_CLOSED]));
-  }
-  let shotList = [], shotAt = 0;
-  function showShot() {
-    const a = shotList[shotAt], box = document.getElementById("lightbox");
-    box.innerHTML = `<button class="lbnav prev" aria-label="Previous">\u2039</button><div class="lbimage"><img alt="${esc(a.dataset.cap)}"></div><button class="lbnav next" aria-label="Next">\u203A</button>
-      <div class="lbtools"><button class="lbzoom">Zoom in</button><span>${esc(a.dataset.cap)} \xB7 ${shotAt + 1} / ${shotList.length}</span><button>Close</button></div>`;
-    const source = a.querySelector("img"), target = box.querySelector("img");
-    if (source.dataset.shot && !source.src) source.addEventListener("load", () => {
-      target.src = source.src;
-    }, { once: true });
-    else target.src = source.src || a.href;
-    const zoom = box.querySelector(".lbzoom");
-    zoom.onclick = (e) => {
-      e.stopPropagation();
-      zoom.textContent = box.querySelector(".lbimage").classList.toggle("zoom") ? "Fit" : "Zoom in";
-    };
-    box.querySelector("img").onclick = (e) => {
-      e.stopPropagation();
-      zoom.click();
-    };
-    box.querySelector(".prev").onclick = (e) => {
-      e.stopPropagation();
-      stepShot(-1);
-    };
-    box.querySelector(".next").onclick = (e) => {
-      e.stopPropagation();
-      stepShot(1);
-    };
-  }
-  function stepShot(n) {
-    shotAt = (shotAt + n + shotList.length) % shotList.length;
-    showShot();
-  }
-  function openShot(a) {
-    let box = document.getElementById("lightbox");
-    if (!box) {
-      box = document.createElement("div");
-      box.id = "lightbox";
-      box.onclick = () => box.classList.remove("on");
-      document.addEventListener("keydown", (e) => {
-        if (!box.classList.contains("on")) return;
-        if (e.key === "Escape") box.classList.remove("on");
-        else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-          e.preventDefault();
-          stepShot(1);
-        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-          e.preventDefault();
-          stepShot(-1);
-        }
-      });
-      document.body.appendChild(box);
-    }
-    shotList = [...a.closest(".shots").querySelectorAll("a")];
-    shotAt = shotList.indexOf(a);
-    showShot();
-    box.classList.add("on");
-    return false;
-  }
+  const closed = new Set(JSON.parse(localStorage.getItem("shotsClosed") || "[]"));
+  document.addEventListener("toggle", (e) => {
+    if (!e.target.matches("details.shotbox")) return;
+    const { open, dataset: { sk: key } } = e.target;
+    if (open) closed.delete(key);
+    else closed.add(key);
+    localStorage.setItem("shotsClosed", JSON.stringify([...closed]));
+  }, true);
   function shotTiles(project, item) {
     return (item._shots || []).map((file) => {
       const url = "/shot?f=" + encodeURIComponent(`${project.id}/screenshots/${item.Item}/${file}`);
-      const caption = esc(file.split("/").pop().replace(/\.\w+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " "));
+      const name = file.split("/").pop().replace(/\.\w+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " ");
+      const caption = esc(name);
       return `<a href="${url}" data-cap="${caption}"><img loading="lazy" ${shotAttribute}="${url}" alt="${caption}"><span>${caption}</span></a>`;
     }).join("");
   }
@@ -2841,313 +2939,344 @@ function createShots({ localStorage, shotAttribute }) {
       item._shot_pending && "a new run is being taken"
     ].filter(Boolean).join(" \xB7 ");
   }
-  return { SHOTS_CLOSED, shotToggle, openShot, shotTiles, shotHeading };
+  function shotBox(project, item) {
+    const key = project.id + "/" + item.Item;
+    return `<details class="sub shotbox" data-sk="${esc(key)}" ${closed.has(key) ? "" : "open"}>
+      <summary><h4>${shotHeading(item)}</h4></summary>
+      <div class="shots">${shotTiles(project, item)}</div></details>`;
+  }
+  let shown = [], at = 0;
+  onClick(".shots a[data-cap]", (link3, e) => {
+    e.preventDefault();
+    shown = [...link3.closest(".shots").querySelectorAll("a")];
+    at = shown.indexOf(link3);
+    showShot();
+    lightbox().classList.add("on");
+  });
+  function lightbox() {
+    const existing = document.getElementById("lightbox");
+    if (existing) return existing;
+    const box = document.createElement("div");
+    box.id = "lightbox";
+    box.onclick = () => box.classList.remove("on");
+    document.addEventListener("keydown", (e) => {
+      if (!box.classList.contains("on")) return;
+      if (e.key === "Escape") box.classList.remove("on");
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      stepShot(step);
+    });
+    document.body.appendChild(box);
+    return box;
+  }
+  function stepShot(step) {
+    at = (at + step + shown.length) % shown.length;
+    showShot();
+  }
+  function showShot() {
+    const box = lightbox(), caption = esc(shown[at].dataset.cap);
+    box.innerHTML = `<button class="lbnav prev" aria-label="Previous">\u2039</button>
+      <div class="lbimage"><img alt="${caption}"></div>
+      <button class="lbnav next" aria-label="Next">\u203A</button>
+      <div class="lbtools"><button class="lbzoom">Zoom in</button>
+        <span>${caption} \xB7 ${at + 1} / ${shown.length}</span><button>Close</button></div>`;
+    const source = shown[at].querySelector("img"), image = box.querySelector("img");
+    if (source.dataset.shot && !source.src)
+      source.addEventListener("load", () => {
+        image.src = source.src;
+      }, { once: true });
+    else image.src = source.src || shown[at].href;
+    const zoom = box.querySelector(".lbzoom");
+    function toggleZoom() {
+      zoom.textContent = box.querySelector(".lbimage").classList.toggle("zoom") ? "Fit" : "Zoom in";
+    }
+    const inside = (el, run) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        run();
+      };
+    };
+    inside(zoom, toggleZoom);
+    inside(image, toggleZoom);
+    inside(box.querySelector(".prev"), () => stepShot(-1));
+    inside(box.querySelector(".next"), () => stepShot(1));
+  }
+  return { shotTiles, shotHeading, shotBox };
 }
 
-// ../bin/ui/dashboard.js
-function start({ fetch, confirm, alert, localStorage, location, interval, shotAttribute }) {
-  let lastData, pageVersion;
-  const redraw = () => {
-    if (lastData) keepTyping(() => renderView(lastData));
-  };
-  const snapshot = () => lastData;
-  const clicks = createClicks({ fetch, redraw }), { post, perform, results } = clicks;
-  const links = createLinks(), { setRepos, issueLink, linkify, prNum, prLinks, orcaLink, needLink, humanTestLinks, talkLinks } = links;
-  const steps = createPipeline(), { setTable } = steps;
-  const shots = createShots({ localStorage, shotAttribute }), { shotToggle, openShot } = shots;
-  const { needKey, answered, resolveBox, answerNeed, keepTyping } = createReplies({ post, redraw, snapshot });
-  const { renderReleases, releaseLatest, releaseUpTo, rollBack } = createReleases({ confirm, snapshot, links, clicks });
-  const { renderReviews, fitReviewShots, approvePr } = createReviews({ confirm, snapshot, links, clicks, shots });
-  const { projectHtml, taskTitle } = createProjects({ links, pipeline: steps, shots });
-  document.addEventListener("toggle", (e) => {
-    if (e.target.matches("details.shotbox")) shotToggle(e.target);
-  }, true);
-  document.addEventListener("click", (e) => {
-    const shot = e.target.closest(".shots a[data-cap]");
-    if (shot) {
-      e.preventDefault();
-      openShot(shot);
-      return;
-    }
-    const b = e.target.closest("button");
-    if (!b || b.disabled) return;
-    if (b.matches(".review-more")) {
-      b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true"));
-      fitReviewShots(b);
-      return;
-    }
-    if (b.matches("[data-cleanup]")) return freePorts();
-    if (b.matches(".relhead .jump")) document.getElementById("rollback-title").scrollIntoView();
-    if (b.matches(".resolve .respond")) answerNeed(b.closest(".resolve"), "respond");
-    if (b.matches(".resolve .close")) answerNeed(b.closest(".resolve"), "resolve");
-    if (b.matches(".approve button")) approvePr(b.closest(".approve"));
-    const app = b.closest(".rel[data-app]")?.dataset.app;
-    if (!app) return;
-    if (b.hasAttribute("data-latest")) releaseLatest(app);
-    if (b.hasAttribute("data-upto")) releaseUpTo(app, Number(b.dataset.upto));
-    if (b.hasAttribute("data-rollback")) rollBack(app, Number(b.dataset.rollback));
-  });
-  function renderServices(d) {
-    const el = document.getElementById("services");
-    const servers = d.services || [], docker = d.docker || [];
-    const stale = servers.filter((x) => x.state === "STALE").length;
-    const portLinks = (ports) => ports.map((n) => `<a class="port" href="http://localhost:${n}" target="_blank">:${n}</a>`).join(" ");
-    const rows = servers.map((x) => `<tr class="${x.state === "STALE" ? "stale" : ""}">
-        <td><span class="pill ${x.state === "STALE" ? "p-warn" : "p-ok"}" title="${esc(x.why)}">${x.state === "STALE" ? "stale" : "in use"}</span></td>
-        <td>${portLinks(x.ports)}</td><td>${esc(x.kind || "")}</td>
-        <td>${x.item ? `<b>${esc(x.item)}</b> <span class="muted">${esc(x.project)}</span>` : `<span class="muted mono">${esc(x.folder.slice(-60))}</span>`}</td>
-        <td class="muted">${x.age_h} h</td><td class="muted">pid ${x.pid}</td></tr>`).join("");
-    const drows = docker.map((x) => `<tr><td><span class="pill p-mute">docker</span></td><td>${portLinks(x.ports)}</td>
-        <td>${esc(x.name)}${x.count > 1 ? ` <span class="muted">\xD7${x.count}</span>` : ""}</td>
-        <td class="muted mono">${esc((x.folder || "").slice(-60))}</td>
-        <td class="muted">${esc(x.age || "")}</td><td></td></tr>`).join("");
-    el.innerHTML = `<div class="card svc">
-      <div class="svchead"><span>${servers.length} dev server${servers.length === 1 ? "" : "s"} \xB7 ${docker.reduce((a, x) => a + x.count, 0)} Docker containers</span>
-      ${stale ? `<button class="relbtn" data-cleanup ${results.get("freeports")?.busy ? "disabled" : ""}><span class="dot"></span>Free ${stale} stale port${stale === 1 ? "" : "s"}</button>` : '<span class="pill p-ok">no stale dev servers</span>'}</div>
-      <table>${rows || '<tr><td colspan=6 class="muted">No local dev server is running.</td></tr>'}${drows}</table></div>`;
-  }
-  function currentView(d) {
-    const v = localStorage.getItem("view");
-    const shown = ["history", ...d.areas && d.areas.team_reviews === "on" ? ["reviews"] : [], ...d.areas && d.areas.releases === "on" ? ["releases"] : []];
-    return shown.includes(v) ? v : "projects";
-  }
-  function renderMode(d) {
-    setRepos(d.repos);
-    document.getElementById("nav-reviews").style.display = d.areas && d.areas.team_reviews === "on" ? "" : "none";
-    document.getElementById("nav-releases").style.display = d.areas && d.areas.releases === "on" ? "" : "none";
-    document.getElementById("dry").style.display = d.dry ? "block" : "none";
-    const mode = document.getElementById("mode"), on = Object.entries(d.writes || {}).filter(([, v]) => v === "on").map(([k]) => k);
-    mode.style.display = "";
-    mode.textContent = d.dry ? "Preview" : d.read_only ? "READ-ONLY" : "Autonomous \xB7 " + on.join(", ");
-    mode.className = "pill " + (d.dry || d.read_only ? "p-warn" : "p-info");
-    mode.title = "Write kinds in config.toml [writes]: " + Object.entries(d.writes || {}).map(([k, v]) => `${k} ${v}`).join(", ");
-  }
-  function renderActions(rows) {
-    const el = document.getElementById("actions");
-    el.innerHTML = rows.length ? `<div class="card"><table>${rows.map((r) => `<tr>
-        <td class="muted mono">${esc(String(r.at || "").replace("T", " ").slice(0, 16))}</td>
-        <td><span class="pill p-mute">${esc(r.kind)}</span></td>
-        <td class="mono">${esc((r.argv || []).join(" ").slice(0, 120))}</td>
-        <td>${esc(r.item || "")}</td>
-        <td class="muted">${r.exit_code ? `<span class="pill p-bad">exit ${esc(r.exit_code)}</span> ` : ""}${esc(r.undo || "")}</td></tr>`).join("")}</table></div>` : '<div class="card muted">No outside write yet.</div>';
-  }
-  function renderView(d) {
-    renderMode(d);
-    const startup = document.getElementById("startup");
-    startup.hidden = !d.local_only;
-    if (d.local_only) {
-      startup.innerHTML = '<h2>Local projects</h2><p class="muted">Checking agents, pull requests and releases\u2026</p>' + d.projects.map((p) => `<div class="card"><h3>${esc(p.name)}</h3>${p.items.map((i) => `<div>${esc(i.Item)} <span class="pill p-mute">${esc(i.Phase)}</span></div>`).join("")}</div>`).join("");
-      return;
-    }
-    renderActions(d.actions || []);
-    const view = currentView(d);
-    document.querySelectorAll(".views a").forEach((a) => {
-      a.classList.toggle("on", a.dataset.view === view);
-      if (a.dataset.view === view) a.setAttribute("aria-current", "page");
-      else a.removeAttribute("aria-current");
-    });
-    const rev = d.projects.find((p) => p.id === "REVIEWS");
-    const isRev = (e) => e.project === "REVIEWS" || !e.project && /\breview-\d+|\bREVIEWS\b|Review ready/i.test(e.text);
-    const ready = rev ? rev.items.filter((it) => /READY/.test(it.Phase || "")).length : 0;
-    document.getElementById("revcount").textContent = ready || "";
-    const needs = (d.needs || []).filter((e) => !answered.has(needKey(e)));
-    const part = view === "reviews" ? { ...d, projects: rev ? [rev] : [], needs: needs.filter(isRev) } : view === "releases" ? { ...d, projects: [], needs: needs.filter((e) => /^deploy/.test(e.kind) || /\brelease/i.test(e.text || "")), elsewhere: needs.length } : view === "history" ? { ...d, projects: [], needs: [] } : { ...d, projects: d.projects.filter((p) => p.id !== "REVIEWS" && p.show_tab !== false), needs: needs.filter((e) => !isRev(e)) };
-    render(part, d);
-    document.getElementById("tabs").style.display = view === "projects" ? "" : "none";
-    document.getElementById("projects").style.display = view === "projects" ? "" : "none";
-    document.getElementById("reviews").style.display = view === "reviews" ? "" : "none";
-    document.getElementById("releases").style.display = view === "releases" ? "" : "none";
-    document.getElementById("history").style.display = view === "history" ? "" : "none";
-    document.getElementById("stats").style.display = ["releases", "history"].includes(view) ? "none" : "";
-    document.getElementById("actions-sec").style.display = view === "projects" ? "" : "none";
-    if (view === "reviews") {
-      renderReviewCheck(d);
-      renderReviews(rev);
-    }
-    if (view === "releases") renderReleases(d.releases || []);
-    if (view === "history") renderHistory(d.history || []);
-    if (d.writes?.approval === "off") {
-      document.querySelectorAll(".approve button").forEach((button) => {
-        button.disabled = true;
-        button.textContent = "PR approvals disabled";
-        button.title = "The approval switch is off in [writes].";
-      });
-    }
-    if (d.dry || d.syncing) {
-      document.querySelectorAll(".approve textarea,.approve button,[data-cleanup],[data-latest],[data-upto],[data-rollback]").forEach((control) => {
-        control.disabled = true;
-      });
-    }
-  }
-  function renderHistory(list2) {
-    document.getElementById("histlist").innerHTML = list2.map((p) => `<div class="card rel">
-        <div class="relhead"><h3>${esc(p.name)}</h3><span class="pill ${p.active ? "p-info" : "p-mute"}">${p.active ? "active" : "closed"}</span>
-          ${p.tracker_url ? `<a class="pill p-mute" href="${linkTarget(p.tracker_url)}" target="_blank">Tracker \u2197</a>` : ""}</div>
-        ${p.items.map((r) => `<div class="relpr"><div><div class="t">${esc(readableTitle(r.item.replace(/[-_]+/g, " ")))} ${r.prs.map((n) => prNum(n, p.repo)).join(" ")}</div>
-          <div class="m">${r.issues.map((id) => issueLink(id, "", p.repo)).join(", ")}${r.pending ? ' <span class="pill p-warn">Released \xB7 verification pending</span>' : r.done ? " \xB7 finished " + esc(r.done) : ""}</div></div></div>`).join("")}
-      </div>`).join("") || '<div class="card muted">Nothing finished yet.</div>';
-  }
-  async function freePorts() {
-    if (!await confirm("Stop the stale development servers listed here?", "Free ports")) return;
-    const result = await perform("freeports", "Stopping\u2026", "/freeports");
-    if (result) await alert(result.text);
-  }
-  const renderReviewCheck = reviewCheck(fetch);
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest(".views a");
-    if (!a) return;
-    e.preventDefault();
-    localStorage.setItem("view", a.dataset.view);
-    redraw();
-  });
-  const NEED_LABEL = { phase: "", deploy: "deploy approval", deploy_failed: "deploy failed", ask: "Decision", watchdog: "watchdog" };
-  function needHtml(d, e) {
-    const p = d.projects.find((x) => x.id === e.project), it = p && p.items.find((x) => x.Item === e.item);
-    const state = e.phase ? words(e.phase) : NEED_LABEL[e.kind];
-    const head = `${e.project_name ? `<span class="pill p-mute">${esc(e.project_name)}</span> ` : ""}${e.item ? `<b>${esc(it ? taskTitle(p, it) : readableTitle(e.item.replace(/[-_]+/g, " ")))}</b> ` : ""}` + (state ? `<span class="pill ${e.kind === "deploy_failed" ? "p-bad" : "p-warn"}">${esc(state)}</span> ` : "") + (it ? prLinks(it.PR, p.repo) : "") + orcaLink(e.path);
-    const line = (text, link2) => `<div class="nw">${linkify(text)} ${needLink(link2)}</div>`;
-    const lines = line(e.text, e.link) + e.extra.map((x) => line(x.text, x.link)).join("");
-    const test = e.test && p && it ? humanTestLinks(p, it) : "";
-    return `${head}<div class="talkrow">${talkLinks(d, p, it)}</div>${lines}${test}${resolveBox(d, e)}`;
-  }
-  const statIcons = [
-    "M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5",
-    "M3 12h4l3-8 4 16 3-8h4",
-    "M4 5h16v14H4z M4 10h16 M4 15h16 M9 5v14",
-    "M6 8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M6 8v8 M6 21a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M18 21a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M18 16V9q0-3-3-3h-4m3-3-3 3 3 3"
-  ];
-  const projectNav = document.getElementById("tabs");
-  const tabList = projectNav.querySelector(".tablist");
-  const picker = projectNav.querySelector("select");
-  function fitTabs() {
-    tabList.parentElement.classList.toggle("compact", tabList.childElementCount > 1 && tabList.scrollWidth > tabList.clientWidth);
-  }
-  new ResizeObserver(fitTabs).observe(tabList);
+// ../bin/ui/tabs.js
+function createTabs({ location }) {
+  const nav = document.getElementById("tabs");
+  const list2 = nav.querySelector(".tablist"), picker = nav.querySelector("select");
   picker.onchange = () => {
     location.hash = picker.value;
   };
-  let lastTabs;
-  function renderProjectTabs(projects, needs, current) {
-    const active = projects.find((p) => p.id === current);
-    projectNav.hidden = !active;
+  function fit() {
+    const tooWide = list2.childElementCount > 1 && list2.scrollWidth > list2.clientWidth;
+    list2.parentElement.classList.toggle("compact", tooWide);
+  }
+  new ResizeObserver(fit).observe(list2);
+  function trackerLink({ id, name, tracker_url: url }) {
+    const label = id === name ? "" : esc(id);
+    return url ? link2(url, (label || "Tracker") + " \u2197", "", "Open in tracker") : label;
+  }
+  function tab({ id, name, workers }, needs, selected) {
+    const pending = new Set(needs.filter((need) => need.project === id).map((need) => need.item || need.id)).size;
+    const running = workers.filter((w) => !w.idle).length;
+    const label = esc([name, running && plural(running, "agent"), pending && pending + " pending"].filter(Boolean).join(" \xB7 "));
+    return `<a class="tab ${selected ? "on" : ""}" href="#${encodeURIComponent(id)}" aria-label="${label}"
+      title="${label}" ${selected ? 'aria-current="page"' : ""}>
+      ${esc(name)}${pending ? `<span class="tc warn">${pending}</span>` : ""}</a>`;
+  }
+  let shown = "";
+  function renderTabs(projects, needs, current) {
+    const active = projects.find((project) => project.id === current);
+    nav.hidden = !active;
     if (!active) return;
-    const tracker = active.tracker_url;
-    const id = active.id === active.name ? "" : esc(active.id);
-    const ref = tracker ? `<a href="${linkTarget(tracker)}" target="_blank" title="Open in tracker">${id || "Tracker"} \u2197</a>` : id;
-    const html2 = projects.length === 1 ? `<h2>${esc(active.name)}</h2>` : projects.map((p) => {
-      const attention = new Set(needs.filter((e) => e.project === p.id).map((e) => e.item || e.id)).size;
-      const count = p.workers.filter((w) => !w.idle).length;
-      const agents = count ? count + (count === 1 ? " agent" : " agents") : "";
-      const label = esc([p.name, agents, attention ? attention + " pending" : ""].filter(Boolean).join(" \xB7 "));
-      const selected = p.id === current;
-      return `<a class="tab ${selected ? "on" : ""}" href="#${encodeURIComponent(p.id)}" aria-label="${label}" title="${label}" ${selected ? 'aria-current="page"' : ""}>
-        ${esc(p.name)}${attention ? `<span class="tc warn">${attention}</span>` : ""}</a>`;
-    }).join("");
-    if (html2 === lastTabs?.html && ref === lastTabs?.ref) return;
-    lastTabs = { html: html2, ref };
-    projectNav.querySelector(".project-ref").innerHTML = ref;
-    tabList.innerHTML = html2;
-    picker.replaceChildren(...Array.from(tabList.querySelectorAll("a"), (a) => {
+    const tracker = trackerLink(active);
+    const tabs = projects.length === 1 ? `<h2>${esc(active.name)}</h2>` : projects.map((project) => tab(project, needs, project === active)).join("");
+    if (tracker + tabs === shown) return;
+    shown = tracker + tabs;
+    nav.querySelector(".project-ref").innerHTML = tracker;
+    list2.innerHTML = tabs;
+    picker.replaceChildren(...[...list2.querySelectorAll("a")].map((a) => {
       const option = document.createElement("option");
       option.textContent = a.title;
       option.value = a.getAttribute("href");
       option.selected = a.classList.contains("on");
       return option;
     }));
-    fitTabs();
+    fit();
   }
-  function render(d, portfolio) {
-    const needs = d.needs || [];
-    const cap = document.getElementById("cap");
-    cap.style.display = d.usage && d.usage.cap ? "block" : "none";
-    if (d.usage && d.usage.cap) cap.textContent = `Usage cap: 5-hour window at ${d.usage.five_hour}% (cap at ${d.usage.cap_at}%). No new work starts until it drops.`;
-    let agents = 0, prs = 0, items = 0;
-    for (const p of d.projects) {
-      agents += p.workers.filter((w) => !w.idle).length;
-      prs += p.prs.filter((x) => x.state === "OPEN").length;
-      items += p.active_count ?? p.items.length;
-    }
-    document.getElementById("stats").innerHTML = [
-      [needs.length, "Needs you", needs.length ? "alert" : ""],
-      [agents, "Agents running", ""],
-      [items, "Items", ""],
-      [prs, "Open PRs", ""]
-    ].map(([n, l, c], i) => `<div class="stat ${c}"><div class="n">${n}</div><div class="l"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${statIcons[i]}"/></svg>${l}</div></div>`).join("");
-    renderServices(d);
-    document.getElementById("needs").innerHTML = needs.length ? needs.map((e) => `<div class="need"><div class="nb">${needHtml(portfolio, e)}</div></div>`).join("") : d.elsewhere ? `<div class="allclear">\u2713 Nothing about releases needs you. ${d.elsewhere} other item${d.elsewhere === 1 ? "" : "s"} in Projects.</div>` : '<div class="allclear">\u2713 Nothing needs you right now.</div>';
-    if (d.projects.length === 1 && d.projects[0].id === "REVIEWS") {
-      document.getElementById("projects").replaceChildren();
-      return;
-    }
-    const ids = d.projects.map((p) => p.id);
-    let current = decodeURIComponent(location.hash.slice(1)) || localStorage.getItem("project") || ids[0];
-    if (!ids.includes(current)) current = ids[0];
-    renderProjectTabs(d.projects, needs, current);
-    if (!ids.length) {
-      document.getElementById("projects").innerHTML = '<div class="empty card">No active work. Released items are in History.</div>';
-      return;
-    }
-    document.getElementById("projects").innerHTML = projectHtml(d.projects.find((p) => p.id === current));
+  return { renderTabs };
+}
+
+// ../bin/ui/dashboard.js
+var byId = (id) => document.getElementById(id);
+var show = (id, visible) => {
+  byId(id).style.display = visible ? "" : "none";
+};
+var STAT_ICONS = {
+  needs: "M3 13l3-9h12l3 9v6H3z M3 13h5l2 3h4l2-3h5",
+  agents: "M3 12h4l3-8 4 16 3-8h4",
+  items: "M4 5h16v14H4z M4 10h16 M4 15h16 M9 5v14",
+  prs: "M6 8a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M6 8v8 M6 21a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M18 21a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5 M18 16V9q0-3-3-3h-4m3-3-3 3 3 3"
+};
+var NEED_LABEL = { deploy: "deploy approval", deploy_failed: "deploy failed", ask: "Decision", watchdog: "watchdog" };
+var isReviewNeed = (need) => need.project === "REVIEWS" || !need.project && /\breview-\d+|\bREVIEWS\b|Review ready/i.test(need.text);
+var isReleaseNeed = (need) => /^deploy/.test(need.kind) || /\brelease/i.test(need.text || "");
+function start({ fetch, confirm, alert, localStorage, location, interval, shotAttribute }) {
+  let lastData, pageVersion;
+  const snapshot = () => lastData;
+  const redraw = () => {
+    if (lastData) keepTyping(() => renderBoard(lastData));
+  };
+  const clicks = createClicks({ fetch, redraw });
+  const links = createLinks();
+  const steps = createPipeline();
+  const shots = createShots({ localStorage, shotAttribute });
+  const { isOpen, forgetAnswered, resolveBox, keepTyping } = createReplies({ post: clicks.post, redraw, snapshot });
+  const { projectHtml, taskTitle } = createProjects({ links, steps, shots });
+  const { renderReviews } = createReviews({ confirm, snapshot, links, clicks, shots });
+  const { renderReleases } = createReleases({ confirm, snapshot, links, clicks });
+  const { renderServices } = createServices({ confirm, alert, clicks });
+  const { renderTabs } = createTabs({ location });
+  const renderReviewCheck = reviewCheck(fetch);
+  function currentView({ areas }) {
+    const views = ["history", areas?.team_reviews === "on" && "reviews", areas?.releases === "on" && "releases"];
+    const saved = localStorage.getItem("view");
+    return views.includes(saved) ? saved : "projects";
+  }
+  onClick(".views a", (a, e) => {
+    e.preventDefault();
+    localStorage.setItem("view", a.dataset.view);
+    redraw();
+  });
+  function currentProject(projects) {
+    const wanted = decodeURIComponent(location.hash.slice(1)) || localStorage.getItem("project");
+    return projects.find((project) => project.id === wanted) || projects[0];
   }
   window.addEventListener("hashchange", () => {
     localStorage.setItem("project", decodeURIComponent(location.hash.slice(1)));
     redraw();
   });
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest('a[href^="/agent?"], a[href^="/open?"], a[href^="/sim?"], a[href^="/testtab?"]');
-    if (!a) return;
+  onClick('a[href^="/agent?"], a[href^="/open?"], a[href^="/sim?"], a[href^="/testtab?"]', async (a, e) => {
     e.preventDefault();
     if (a.querySelector(".spin")) return;
-    a.insertAdjacentHTML("afterbegin", '<span class="spin" aria-hidden="true"></span>');
-    const path = a.getAttribute("href");
-    post(path).then((r) => r.ok ? null : r.text().then((t) => alert(t || "Orca could not open it"))).catch((err) => alert("Could not refresh Mission Control: " + err)).finally(() => a.querySelector(".spin")?.remove());
+    a.insertAdjacentHTML("afterbegin", SPIN);
+    try {
+      const response = await clicks.post(a.getAttribute("href"));
+      if (!response.ok) await alert(await response.text() || "Orca could not open it");
+    } catch (error) {
+      await alert("Mission Control did not answer: " + error);
+    } finally {
+      a.querySelector(".spin")?.remove();
+    }
   });
+  function renderBoard(data) {
+    links.setRepos(data.repos);
+    renderMode(data);
+    byId("startup").hidden = !data.local_only;
+    if (data.local_only) return renderStartup(data.projects);
+    const view = currentView(data), reviews = data.projects.find((project) => project.id === "REVIEWS");
+    renderNavigation(view, reviews);
+    const open = (data.needs || []).filter(isOpen);
+    const projects = view === "reviews" ? [reviews].filter(Boolean) : view === "projects" ? data.projects.filter((p) => p.id !== "REVIEWS" && p.show_tab !== false) : [];
+    const needs = {
+      projects: open.filter((need) => !isReviewNeed(need)),
+      reviews: open.filter(isReviewNeed),
+      releases: open.filter(isReleaseNeed),
+      history: []
+    }[view];
+    renderCap(data.usage);
+    renderStats(projects, needs);
+    byId("needs").innerHTML = needs.map((need) => needCard(data, need)).join("") || `<div class="allclear">\u2713 ${view === "releases" && open.length ? `Nothing about releases needs you. ${plural(open.length, "other item")} in Projects.` : "Nothing needs you right now."}</div>`;
+    renderServices(data);
+    renderActions(data.actions || []);
+    if (view === "projects") renderProject(projects, needs);
+    else byId("projects").replaceChildren();
+    if (view === "reviews") {
+      renderReviewCheck(data);
+      renderReviews(reviews);
+    }
+    if (view === "releases") renderReleases();
+    if (view === "history") renderHistory(data.history || []);
+    disableControls(data);
+  }
+  function renderNavigation(view, reviews) {
+    for (const a of document.querySelectorAll(".views a")) {
+      const current = a.dataset.view === view;
+      a.classList.toggle("on", current);
+      if (current) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    byId("revcount").textContent = reviews?.items.filter((item) => isReady(item.Phase)).length || "";
+    for (const id of ["reviews", "releases", "history"]) show(id, view === id);
+    for (const id of ["tabs", "projects", "actions-sec"]) show(id, view === "projects");
+    show("stats", ["projects", "reviews"].includes(view));
+  }
+  function renderMode({ areas, writes = {}, dry, read_only: readOnly }) {
+    show("nav-reviews", areas?.team_reviews === "on");
+    show("nav-releases", areas?.releases === "on");
+    byId("dry").style.display = dry ? "block" : "none";
+    const mode = byId("mode"), kinds = Object.entries(writes);
+    const allowed = kinds.filter(([, value]) => value === "on").map(([kind]) => kind);
+    mode.style.display = "";
+    mode.textContent = dry ? "Preview" : readOnly ? "READ-ONLY" : "Autonomous \xB7 " + allowed.join(", ");
+    mode.className = "pill " + (dry || readOnly ? "p-warn" : "p-info");
+    mode.title = "Write kinds in config.toml [writes]: " + kinds.map((pair) => pair.join(" ")).join(", ");
+  }
+  function renderStartup(projects) {
+    const cards = projects.map(({ name, items }) => `<div class="card"><h3>${esc(name)}</h3>
+      ${items.map((item) => `<div>${esc(item.Item)} ${pill("p-mute", item.Phase)}</div>`).join("")}</div>`);
+    byId("startup").innerHTML = '<h2>Local projects</h2><p class="muted">Checking agents, pull requests and releases\u2026</p>' + cards.join("");
+  }
+  function renderCap(usage) {
+    byId("cap").style.display = usage?.cap ? "block" : "none";
+    if (usage?.cap) byId("cap").textContent = `Usage cap: 5-hour window at ${usage.five_hour}% (cap at ${usage.cap_at}%). No new work starts until it drops.`;
+  }
+  function renderStats(projects, needs) {
+    const total = (count) => projects.reduce((sum, project) => sum + count(project), 0);
+    const stat = (icon, label, count, kind = "") => `<div class="stat ${kind}"><div class="n">${count}</div>
+      <div class="l"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="${STAT_ICONS[icon]}"/></svg>${label}</div></div>`;
+    byId("stats").innerHTML = stat("needs", "Needs you", needs.length, needs.length ? "alert" : "") + stat("agents", "Agents running", total((p) => p.workers.filter((w) => !w.idle).length)) + stat("items", "Items", total((p) => p.active_count ?? p.items.length)) + stat("prs", "Open PRs", total((p) => p.prs.filter((pr) => pr.state === "OPEN").length));
+  }
+  function needCard(data, need) {
+    const project = data.projects.find((p) => p.id === need.project);
+    const item = project?.items.find((i) => i.Item === need.item);
+    const state = need.phase ? words(need.phase) : NEED_LABEL[need.kind];
+    const title = need.item && (item ? taskTitle(project, item) : itemTitle(need.item));
+    const prs = item ? links.prNumbers(item.PR).map((number) => links.prPill(number, project.repo)).join("") : "";
+    const lines = [need, ...need.extra].map(({ text, link: url }) => `<div class="nw">${links.linkify(text)} ${links.needLink(url)}</div>`);
+    return `<div class="need"><div class="nb">
+      ${need.project_name ? pill("p-mute", need.project_name) : ""} ${title ? `<b>${esc(title)}</b>` : ""}
+      ${state ? pill(need.kind === "deploy_failed" ? "p-bad" : "p-warn", state) : ""}
+      ${prs}${links.orcaLink(need.path)}
+      <div class="talkrow">${links.talkLinks(data, project, item)}</div>
+      ${lines.join("")}
+      ${need.test && item ? links.humanTestLinks(project, item) : ""}
+      ${resolveBox(need)}</div></div>`;
+  }
+  function renderProject(projects, needs) {
+    const current = currentProject(projects);
+    renderTabs(projects, needs, current?.id);
+    byId("projects").innerHTML = current ? projectHtml(current) : '<div class="empty card">No active work. Released items are in History.</div>';
+  }
+  function renderActions(actions) {
+    const rows = actions.map(({ at, kind, argv = [], item, exit_code: code, undo }) => `<tr>
+      <td class="muted mono">${esc(String(at || "").replace("T", " ").slice(0, 16))}</td>
+      <td>${pill("p-mute", kind)}</td><td class="mono">${esc(argv.join(" ").slice(0, 120))}</td><td>${esc(item)}</td>
+      <td class="muted">${code ? pill("p-bad", "exit " + code) : ""} ${esc(undo)}</td></tr>`);
+    byId("actions").innerHTML = rows.length ? `<div class="card"><table>${rows.join("")}</table></div>` : '<div class="card muted">No outside write yet.</div>';
+  }
+  function historyRow({ item, prs, issues, pending, done }, repo) {
+    const state = pending ? pill("p-warn", "Released \xB7 verification pending") : done ? "\xB7 finished " + esc(done) : "";
+    return `<div class="relpr"><div>
+      <div class="t">${esc(itemTitle(item))} ${prs.map((number) => links.prNum(number, repo)).join(" ")}</div>
+      <div class="m">${issues.map((key) => links.issueLink(key, repo, "")).join(", ")} ${state}</div></div></div>`;
+  }
+  function renderHistory(projects) {
+    byId("histlist").innerHTML = projects.map(({ name, active, tracker_url: tracker, items, repo }) => `<div class="card rel"><div class="relhead"><h3>${esc(name)}</h3>
+        ${active ? pill("p-info", "active") : pill("p-mute", "closed")}
+        ${tracker ? link2(tracker, "Tracker \u2197", "pill p-mute") : ""}</div>
+      ${items.map((row) => historyRow(row, repo)).join("")}</div>`).join("") || '<div class="card muted">Nothing finished yet.</div>';
+  }
+  function disableControls({ writes, dry, syncing }) {
+    if (writes?.approval === "off") for (const button of document.querySelectorAll(".approve button")) {
+      button.disabled = true;
+      button.textContent = "PR approvals disabled";
+      button.title = "The approval switch is off in [writes].";
+    }
+    const controls = ".approve textarea, .approve button, [data-cleanup], [data-latest], [data-upto], [data-rollback]";
+    if (dry || syncing) for (const control of document.querySelectorAll(controls)) control.disabled = true;
+  }
+  function renderStatus({ at, dry, syncing, watchdogAt, errors, local_only: localOnly }) {
+    const now = Date.now() / 1e3, stamp = new Date(at * 1e3);
+    const stale = !(at > 0) || now - at > 90;
+    const late = !dry && watchdogAt && now - watchdogAt > 600;
+    const missing = !dry && watchdogAt === null;
+    const failed = Object.keys(errors || {}).filter((source) => source !== "usage");
+    const status = syncing ? "Refreshing\u2026" : stale ? "Stale" : late ? "Watchdog overdue" : missing ? "Watchdog unverified" : failed.length ? "Partial" : "Live";
+    const when = syncing ? "Saved " + stamp.toLocaleString() : stamp.toLocaleTimeString();
+    byId("dot").classList.toggle("stale", status !== "Live");
+    byId("updated").textContent = status + (at && !localOnly ? " \xB7 " + when : "");
+    byId("updated").title = [
+      syncing && "Showing a read-only preview. Actions resume after refresh.",
+      stale && "No fresh dashboard data in 90 seconds.",
+      late && "Last watchdog check " + new Date(watchdogAt * 1e3).toLocaleTimeString(),
+      missing && "No watchdog check recorded for this home.",
+      failed.length && "Unavailable sources: " + failed.join(", ")
+    ].filter(Boolean).join(" ");
+    byId("err").style.display = "none";
+  }
+  function renderOffline(error) {
+    byId("dot").classList.add("stale");
+    byId("updated").textContent = "Offline";
+    byId("err").textContent = "Could not refresh Mission Control: " + error;
+    byId("err").style.display = "block";
+  }
   async function refresh() {
     try {
-      const r = await fetch("/api", { cache: "no-store" });
-      if (r.status === 503) {
-        document.getElementById("updated").textContent = "Loading projects and pull requests\u2026";
-        document.getElementById("dot").classList.add("stale");
+      const response = await fetch("/api", { cache: "no-store" });
+      if (response.status === 503) {
+        byId("updated").textContent = "Loading projects and pull requests\u2026";
+        byId("dot").classList.add("stale");
         return;
       }
-      if (!r.ok) throw Error("HTTP " + r.status);
-      const d = await r.json();
-      if (pageVersion && d.version && d.version !== pageVersion && location.reload) {
-        location.reload();
-        return;
-      }
-      pageVersion ||= d.version;
-      if (d.phase_table) setTable(d.phase_table);
-      for (const key of answered) {
-        if (!(d.needs || []).some((e) => needKey(e) === key)) answered.delete(key);
-      }
-      lastData = d;
-      keepTyping(() => renderView(d));
-      document.getElementById("err").style.display = "none";
-      const now = Date.now() / 1e3;
-      const stale = !(d.at > 0) || now - d.at > 90;
-      const late = !d.dry && d.watchdogAt && now - d.watchdogAt > 600;
-      const missing = !d.dry && d.watchdogAt === null;
-      const errors = Object.keys(d.errors || {}).filter((key) => key !== "usage");
-      const status = d.syncing ? "Refreshing\u2026" : stale ? "Stale" : late ? "Watchdog overdue" : missing ? "Watchdog unverified" : errors.length ? "Partial" : "Live";
-      document.getElementById("dot").classList.toggle("stale", status !== "Live");
-      const updated = document.getElementById("updated");
-      const stamp = new Date(d.at * 1e3);
-      const when = d.syncing ? "Saved " + stamp.toLocaleString() : stamp.toLocaleTimeString();
-      updated.textContent = status + (d.at && !d.local_only ? " \xB7 " + when : "");
-      updated.title = [
-        d.syncing && "Showing a read-only preview. Actions resume after refresh.",
-        stale && "No fresh dashboard data in 90 seconds.",
-        late && "Last watchdog check " + new Date(d.watchdogAt * 1e3).toLocaleTimeString(),
-        missing && "No watchdog check recorded for this home.",
-        errors.length && "Unavailable sources: " + errors.join(", ")
-      ].filter(Boolean).join(" ");
-    } catch (e) {
-      const el = document.getElementById("err");
-      el.textContent = "Could not refresh Mission Control: " + e;
-      el.style.display = "block";
-      document.getElementById("dot").classList.add("stale");
-      document.getElementById("updated").textContent = "Offline";
+      if (!response.ok) throw Error("HTTP " + response.status);
+      const data = await response.json();
+      if (pageVersion && data.version && data.version !== pageVersion && location.reload) return location.reload();
+      pageVersion ||= data.version;
+      if (data.phase_table) steps.setTable(data.phase_table);
+      forgetAnswered(data.needs || []);
+      lastData = data;
+      redraw();
+      renderStatus(data);
+    } catch (error) {
+      renderOffline(error);
     }
   }
   refresh();
@@ -3174,7 +3303,11 @@ function mount(platform) {
   }
 }
 *{box-sizing:border-box}
-body{margin:0;color:var(--fg);background:var(--bg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+body{
+  margin:0;color:var(--fg);background:var(--bg);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;
+  overflow-wrap:anywhere;-webkit-font-smoothing:antialiased
+}
 a{color:inherit;text-decoration:none}
 a:hover{text-decoration:underline}
 button,input,textarea,select{font:inherit;color:inherit}
@@ -3196,19 +3329,34 @@ h2{font-size:16px;margin-bottom:12px}
 h3{font-size:16px}
 section,.project{margin-bottom:28px}
 .muted,.empty,.m,.w{color:var(--muted);font-size:13px}
-header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,.resolve,.acts,.approve,.rel .latest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.views,.updated,.views a,.top,.relhead,.testrow,.agent,.pr,.plans,.live,.svchead,.talkrow,
+.resolve,.acts,.approve,.rel .latest{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
 header{gap:10px;min-height:74px;padding:14px 0;margin-bottom:22px;border-bottom:1px solid var(--line)}
-.logo{width:31px;height:31px;border-radius:9px;display:grid;place-items:center;background:var(--action);color:var(--on-action)}
+.logo{
+  width:31px;height:31px;border-radius:9px;display:grid;place-items:center;background:var(--action);
+  color:var(--on-action)
+}
 .views{margin-left:clamp(6px,2.4vw,36px);gap:3px}
-.views a{justify-content:center;flex-wrap:nowrap;color:var(--muted);font-size:13px;font-weight:550;padding:7px 12px;gap:7px;border-radius:7px;text-decoration:none}
+.views a{
+  justify-content:center;flex-wrap:nowrap;color:var(--muted);font-size:13px;font-weight:550;
+  padding:7px 12px;gap:7px;border-radius:7px;text-decoration:none
+}
 .views a:hover{color:var(--fg);background:var(--soft)}
 .views a.on{background:var(--accent-soft);color:var(--accent)}
 .tc:empty{display:none}
-.tc{border-radius:5px;font:550 11px/18px -apple-system,system-ui,sans-serif;padding:0 6px;background:var(--soft);color:var(--text);font-variant-numeric:tabular-nums}
+.tc{
+  border-radius:5px;font:550 11px/18px -apple-system,system-ui,sans-serif;padding:0 6px;
+  background:var(--soft);color:var(--text);font-variant-numeric:tabular-nums
+}
 .updated{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dot,.ad{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
 .dot.stale,.ad.other{background:var(--warn)}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--radius);background:var(--card);margin-bottom:26px;padding:16px 0}
+.stats{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);
+  border-radius:var(--radius);background:var(--card);margin-bottom:26px;padding:16px 0
+}
 .stat{padding:0 clamp(14px,2vw,26px);display:flex;flex-direction:column-reverse;gap:7px}
 .stat+.stat{border-left:1px solid var(--line)}
 .stat .n{font-weight:600;letter-spacing:-.04em;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -3225,27 +3373,45 @@ header{gap:10px;min-height:74px;padding:14px 0;margin-bottom:22px;border-bottom:
 .talkrow:empty,.rstate:empty,.acts:empty{display:none}
 .allclear{padding:12px 16px;color:var(--muted);font-size:13px}
 .resolve{flex-basis:100%;margin-top:4px}
-.resolve input,.approve textarea{flex:1;min-width:0;padding:7px 11px;font-size:13px;line-height:18px;border:1px solid var(--line);background:var(--bg);border-radius:7px}
+.resolve input,.approve textarea{
+  flex:1;min-width:0;padding:7px 11px;font-size:13px;line-height:18px;border:1px solid var(--line);
+  background:var(--bg);border-radius:7px
+}
 ::placeholder{color:var(--muted)}
 .resolve input:focus,.approve textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .rstate{color:var(--muted);font-size:12px}
 .resolve .rstate{flex-basis:100%;font-size:11.5px;color:var(--muted)}
 .reply-action{position:relative;display:inline-flex}
-.reply-tip{position:absolute;z-index:3;right:0;bottom:calc(100% + 6px);width:min(252px,calc(100vw - 56px));padding:9px 11px;background:var(--soft);border:1px solid var(--edge);border-radius:8px;box-shadow:0 4px 16px #0002;color:var(--fg);font-size:12px;visibility:hidden}
+.reply-tip{
+  position:absolute;z-index:3;right:0;bottom:calc(100% + 6px);width:min(252px,calc(100vw - 56px));
+  padding:9px 11px;background:var(--soft);border:1px solid var(--edge);border-radius:8px;
+  box-shadow:0 4px 16px #0002;color:var(--fg);font-size:12px;visibility:hidden
+}
 .reply-action:is(:hover,:focus-within) .reply-tip{visibility:visible}
 .resolve .respond{background:var(--action);color:var(--on-action);border-color:transparent}
 .resolve .respond:hover:not(:disabled){color:var(--on-action);filter:brightness(1.08)}
-button,.testbtn,.relbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--edge);background:var(--soft);font-size:12.5px;font-weight:550;line-height:18px;padding:7px 12px;border-radius:7px;text-decoration:none;white-space:nowrap}
-button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+button,.testbtn,.relbtn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid var(--edge);background:var(--soft);font-size:12.5px;font-weight:550;
+  line-height:18px;padding:7px 12px;border-radius:7px;text-decoration:none;white-space:nowrap
+}
+button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{
+  border-color:var(--accent);color:var(--accent);text-decoration:none
+}
 .approve button,.rel button.go,.testbtn{background:var(--action);border-color:transparent;color:var(--on-action)}
-.approve button:hover:not(:disabled),.rel button.go:hover:not(:disabled),.testbtn:hover{color:var(--on-action);filter:brightness(1.08)}
+.approve button:hover:not(:disabled),.rel button.go:hover:not(:disabled),.testbtn:hover{
+  color:var(--on-action);filter:brightness(1.08)
+}
 .relbtn,.rel button.back{background:var(--warn-soft);color:var(--warn);border-color:transparent}
 .rel button.back:hover:not(:disabled){color:var(--warn)}
 .relbtn,.testbtn{white-space:normal;max-width:100%}.relbtn .dot{background:currentColor}
 .relbtn.bad,.err{background:var(--bad-soft);color:var(--bad)}
 .err{display:none;padding:12px;margin-bottom:16px;border-radius:8px}
 #dry{background:var(--warn-soft);color:var(--warn)}
-.spin{display:inline-block;width:.9em;height:.9em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-.1em;margin-right:6px}
+.spin{
+  display:inline-block;width:.9em;height:.9em;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;vertical-align:-.1em;margin-right:6px
+}
 @media(prefers-reduced-motion:no-preference){.spin{animation:spin .85s linear infinite}}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -3254,12 +3420,19 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{border-color:var(--acce
 .tabs[hidden]{display:none}
 .switcher{position:relative;min-width:0;flex:1}
 .tablist{display:flex;gap:22px;overflow:hidden}
-.tab{display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap;padding:8px 0;border-bottom:2px solid transparent;color:var(--muted);font-size:12.5px;font-weight:500}
+.tab{
+  display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap;padding:8px 0;
+  border-bottom:2px solid transparent;color:var(--muted);font-size:12.5px;font-weight:500
+}
 .tab:hover{text-decoration:none;color:var(--fg)}.tab:focus-visible{outline-offset:-2px}
 .tab.on{color:var(--accent);border-color:var(--accent);font-weight:600}
 .tc.warn{background:var(--warn-soft);color:var(--warn)}
 .tab .tc{font-size:11px;line-height:16px;min-width:16px;text-align:center;padding:0 4px;border-radius:5px}
-.switcher select{display:none;width:100%;max-width:320px;background:var(--card);color:var(--fg);border:1px solid var(--edge);padding:6px 9px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:550}
+.switcher select{
+  display:none;width:100%;max-width:320px;background:var(--card);color:var(--fg);
+  border:1px solid var(--edge);padding:6px 9px;border-radius:7px;cursor:pointer;font-size:13px;
+  font-weight:550
+}
 .switcher.compact .tablist{position:absolute;inset-inline:0;visibility:hidden}
 .switcher.compact select{display:block}
 .tabs:has(.compact),.tabs:has(h2){border:0}
@@ -3272,7 +3445,10 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{border-color:var(--acce
 .box{display:flex;flex-direction:column;gap:10px}
 .box .name{flex:1 1 270px;font-size:15px;font-weight:600;letter-spacing:-.015em}
 .box .sub{border-top:1px solid var(--line);padding-top:12px}
-.box h4,.dg .gh{margin:0 0 7px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.055em}
+.box h4,.dg .gh{
+  margin:0 0 7px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;
+  letter-spacing:.055em
+}
 .wait,.latest,.blockers{font-size:13px;color:var(--text)}
 .latest time{color:var(--muted);margin-right:6px}
 .blockers b{color:var(--fg)}
@@ -3283,7 +3459,10 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{border-color:var(--acce
 .dg.now .gh{color:var(--accent);border-color:var(--accent)}
 .gn{display:grid;gap:4px}
 .dn{display:flex;gap:6px;align-items:baseline;color:var(--muted);font-size:12px;line-height:1.4}
-.node{display:grid;place-items:center;align-self:flex-start;border-radius:50%;margin-top:3px;width:11px;height:11px;border:1px solid var(--edge);flex:none;font-size:9px;font-weight:700;line-height:1}
+.node{
+  display:grid;place-items:center;align-self:flex-start;border-radius:50%;margin-top:3px;width:11px;
+  height:11px;border:1px solid var(--edge);flex:none;font-size:9px;font-weight:700;line-height:1
+}
 .dn.done{color:var(--text)}
 .dn.done .node{border:0;background:var(--line);color:var(--text);font-size:10px}
 .dn.now{color:var(--accent);font-weight:600}
@@ -3306,9 +3485,15 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{border-color:var(--acce
 .issue.done .ti{color:var(--muted)}
 .log{list-style:none;padding:0;margin:0 0 0 4px;border-left:1px solid var(--line)}
 .log li{position:relative;padding:0 0 12px 15px;color:var(--text);font-size:13px}
-.log li:before{content:'';position:absolute;left:-4px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--edge)}
+.log li:before{
+  content:'';position:absolute;left:-4px;top:6px;width:7px;height:7px;border-radius:50%;
+  background:var(--edge)
+}
 .log time{font-weight:500;margin-right:7px;color:var(--muted);font-variant-numeric:tabular-nums}
-.pill{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border-radius:5px;font-size:11.5px;font-weight:550;line-height:1.55;color:var(--text);background:var(--soft)}
+.pill{
+  display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border-radius:5px;
+  font-size:11.5px;font-weight:550;line-height:1.55;color:var(--text);background:var(--soft)
+}
 .p-accent,.p-info,.sp{color:var(--accent);background:var(--accent-soft)}
 .p-mute{color:var(--muted)}
 .p-ok{color:var(--ok);background:var(--ok-soft)}
@@ -3359,17 +3544,29 @@ a.pill:hover{color:var(--accent)}
 .rev .add,.verdict.ok,.rstate.ok{color:var(--ok)}
 .rev .del,.verdict.bad,.rstate.bad{color:var(--bad)}
 .rev .approve textarea{min-width:min(100%,240px);height:36px}
-.rev .since,.rel .warn{background:var(--warn-soft);color:var(--warn);padding:10px;border-radius:7px;margin:8px 0;font-size:13px}
+.rev .since,.rel .warn{
+  background:var(--warn-soft);color:var(--warn);padding:10px;border-radius:7px;margin:8px 0;
+  font-size:13px
+}
 .rev .appr{margin-right:5px}
 .rev .verdict{margin:6px 0;font-weight:600}
 .shotbox>summary h4{margin:0}
 .shotbox[open]>summary{margin-bottom:10px}
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(168px,100%),1fr));align-items:start;gap:12px}
-.shots a{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;color:var(--muted);font-size:12px;text-decoration:none}
-.shots img{width:100%;height:auto;aspect-ratio:auto 16/10;object-fit:contain;border-radius:7px;border:1px solid var(--line)}
+.shots a{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:5px;color:var(--muted);font-size:12px;
+  text-decoration:none
+}
+.shots img{
+  width:100%;height:auto;aspect-ratio:auto 16/10;object-fit:contain;border-radius:7px;
+  border:1px solid var(--line)
+}
 .shots a:hover img{border-color:var(--accent)}
 .shots span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#lightbox{position:fixed;inset:0;background:#080a0fea;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:50;cursor:zoom-out;padding:22px;color:white}
+#lightbox{
+  position:fixed;inset:0;background:#080a0fea;display:none;flex-direction:column;align-items:center;
+  justify-content:center;gap:10px;z-index:50;cursor:zoom-out;padding:22px;color:white
+}
 #lightbox.on{display:flex}
 .lbimage{min-height:0;width:100%;overflow:auto;flex:1}
 .lbimage img{width:100%;height:100%;object-fit:contain;cursor:zoom-in}
@@ -3377,13 +3574,19 @@ a.pill:hover{color:var(--accent)}
 .lbtools{display:flex;align-items:center;gap:12px;font-size:12px;text-align:center}
 .lbtools button{flex:none}
 body:has(#lightbox.on){overflow:hidden}
-.lbnav{background:#242934;color:white;border:1px solid #444d5e;position:fixed;top:50%;transform:translateY(-50%);width:46px;height:46px;border-radius:50%;font-size:28px}
+.lbnav{
+  background:#242934;color:white;border:1px solid #444d5e;position:fixed;top:50%;
+  transform:translateY(-50%);width:46px;height:46px;border-radius:50%;font-size:28px
+}
 .lbnav.prev{left:16px}.lbnav.next{right:16px}
 .relhead{margin-bottom:12px}
 .relhead .jump{margin-left:auto;background:none;border:0;color:var(--accent);padding:0}
 .rel .live,.rel .latest{font-size:13px;color:var(--text);margin:8px 0}
 .rel .latest{margin:12px 0}
-.relpr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;padding:12px 0;border-top:1px solid var(--line)}
+.relpr{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;padding:12px 0;
+  border-top:1px solid var(--line)
+}
 .relpr.ships{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent);padding-left:12px}
 .relpr .t{font-weight:550;font-size:13.5px}
 .relpr .why{max-width:260px;color:var(--muted);text-align:right;font-size:12px}
@@ -3423,7 +3626,7 @@ body:has(#lightbox.on){overflow:hidden}
 }
 `;
   document.head.append(style);
-  document.body.innerHTML = '\n<div class="wrap">\n  <header>\n    <div class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)" /><path d="M5 11a7 7 0 0 1 11-5M19 13a7 7 0 0 1-11 5" /></svg></div>\n    <h1>Mission Control</h1>\n    <nav class="views" aria-label="Main views"><a href="#" data-view="projects">Projects</a><a href="#" data-view="reviews" id="nav-reviews">Reviews <span id="revcount" class="tc warn"></span></a><a href="#" data-view="releases" id="nav-releases">Releases</a><a href="#" data-view="history">History</a></nav>\n    <span id="mode" class="pill p-mute" style="display:none"></span>\n    <div class="updated"><span class="dot" id="dot"></span><span id="updated"><span class="spin" aria-hidden="true"></span>loading\u2026</span></div>\n  </header>\n  <section id="startup" hidden></section>\n  <div class="err" id="dry">Preview \xB7 You can browse projects and reviews. Replies, approvals and deployments are disabled.</div>\n  <div class="err" id="err"></div>\n  <div class="err" id="cap"></div>\n  <div class="stats" id="stats"></div>\n  <section><h2>Needs you</h2><div id="needs" class="needs"></div></section>\n  <nav id="tabs" class="tabs" aria-label="Projects">\n    <div class="switcher"><div class="tablist"></div><select aria-label="Select project"></select></div>\n    <div class="project-ref"></div>\n  </nav>\n  <div id="projects"></div>\n  <section id="history" style="display:none"><h2>Finished work</h2><div id="histlist"></div></section>\n  <section id="reviews" style="display:none">\n    <div class="review-heading">\n      <h2>Team reviews</h2>\n      <button id="check-reviews" type="button" disabled aria-describedby="check-status">Check for updates</button>\n      <span class="muted" id="check-status" role="status"></span>\n    </div>\n    <div id="revlist"></div>\n  </section>\n  <section id="releases" style="display:none"><div class="relhead"><h2 style="margin:0">Production releases</h2><button class="jump">Rollback \u2193</button></div><div id="rellist"></div><h2 id="rollback-title" style="margin-top:22px">Rollback</h2><div id="rollback"></div></section>\n  <section id="actions-sec"><h2>Actions</h2><div class="m" style="margin-bottom:6px">Every write Mission Control made outside this machine, newest first, with how to undo it.</div><div id="actions"></div></section>\n  <section><h2>Services and ports</h2><div id="services"></div></section>\n</div>\n';
+  document.body.innerHTML = '\n<div class="wrap">\n  <header>\n    <div class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />\n      <ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)" />\n      <path d="M5 11a7 7 0 0 1 11-5M19 13a7 7 0 0 1-11 5" /></svg></div>\n    <h1>Mission Control</h1>\n    <nav class="views" aria-label="Main views">\n      <a href="#" data-view="projects">Projects</a>\n      <a href="#" data-view="reviews" id="nav-reviews">Reviews <span id="revcount" class="tc warn"></span></a>\n      <a href="#" data-view="releases" id="nav-releases">Releases</a>\n      <a href="#" data-view="history">History</a>\n    </nav>\n    <span id="mode" class="pill p-mute" style="display:none"></span>\n    <div class="updated"><span class="dot" id="dot"></span>\n      <span id="updated"><span class="spin" aria-hidden="true"></span>loading\u2026</span></div>\n  </header>\n  <section id="startup" hidden></section>\n  <div class="err" id="dry">Preview \xB7 You can browse projects and reviews.\n    Replies, approvals and deployments are disabled.</div>\n  <div class="err" id="err"></div>\n  <div class="err" id="cap"></div>\n  <div class="stats" id="stats"></div>\n  <section><h2>Needs you</h2><div id="needs" class="needs"></div></section>\n  <nav id="tabs" class="tabs" aria-label="Projects">\n    <div class="switcher"><div class="tablist"></div><select aria-label="Select project"></select></div>\n    <div class="project-ref"></div>\n  </nav>\n  <div id="projects"></div>\n  <section id="history" style="display:none"><h2>Finished work</h2><div id="histlist"></div></section>\n  <section id="reviews" style="display:none">\n    <div class="review-heading">\n      <h2>Team reviews</h2>\n      <button id="check-reviews" type="button" disabled aria-describedby="check-status">Check for updates</button>\n      <span class="muted" id="check-status" role="status"></span>\n    </div>\n    <div id="revlist"></div>\n  </section>\n  <section id="releases" style="display:none">\n    <div class="relhead"><h2 style="margin:0">Production releases</h2><button class="jump">Rollback \u2193</button></div>\n    <div id="rellist"></div>\n    <h2 id="rollback-title" style="margin-top:22px">Rollback</h2>\n    <div id="rollback"></div>\n  </section>\n  <section id="actions-sec"><h2>Actions</h2>\n    <div class="m" style="margin-bottom:6px">Every write Mission Control made outside this machine, newest first,\n      with how to undo it.</div>\n    <div id="actions"></div>\n  </section>\n  <section><h2>Services and ports</h2><div id="services"></div></section>\n</div>\n';
   return start({ ...platform, shotAttribute: "data-shot" });
 }
 export {

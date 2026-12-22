@@ -65,7 +65,8 @@ export async function startAutomation(revision: string) {
     await run('mc-setup', ['--start', revision], 40000)
     return ''
   } catch (error) {
-    const reason = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.trim()
+    const reason = error instanceof Error && 'stderr' in error
+      && typeof error.stderr === 'string' && error.stderr.trim()
     return reason || 'Check the dispatcher and watchdog in your Mission Control workspace before retrying.'
   }
 }

@@ -181,7 +181,8 @@ test('attachments stay scoped to the current card and routes are constrained', a
 test('Setup uses the focused local checkout once, never sends text or starts a service', async () => {
   const path = "/sample/Alex's app"
   const host = mockHost({ results: {
-    'workspace.list': { workspaces: [{ id: 'here', kind: 'worktree', hostId: 'local', path, name: 'app', branch: 'trunk' }], truncated: false },
+    'workspace.list': { truncated: false,
+      workspaces: [{ id: 'here', kind: 'worktree', hostId: 'local', path, name: 'app', branch: 'trunk' }] },
     'workspace.readContext': {workspaceId: 'here', displayName: 'app', branch: 'trunk', terminals: []},
     'terminal.list': { terminals: [], truncated: false },
     'agent.launch': {terminalId: 'fresh'},

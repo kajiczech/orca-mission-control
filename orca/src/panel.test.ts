@@ -29,7 +29,7 @@ const app = {
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-test('the bundled dashboard shows the actual release scope, requires confirmation, and keeps rollback inside the panel', async () => {
+test('Releases shows the actual scope, asks for confirmation and keeps rollback inside the panel', async () => {
   const page = parseHTML('<html><head></head><body></body></html>')
   Object.assign(globalThis, {
     window: page,
@@ -39,7 +39,8 @@ test('the bundled dashboard shows the actual release scope, requires confirmatio
       disconnect() {}
     },
   })
-  const data = { areas: { releases: "on", team_reviews: "on" }, at: 1, projects: [], needs: [], releases: [structuredClone(app)], history: [] }
+  const data = { areas: { releases: "on", team_reviews: "on" }, at: 1, projects: [], needs: [],
+    releases: [structuredClone(app)], history: [] }
   const keys = new Map([['view', 'releases']])
   const questions: string[] = [],
     posts: string[] = []
@@ -120,7 +121,8 @@ async function replyScreen(extra: Record<string, unknown> = {}, answer: Answer =
     },
   })
   const need = { id: 'a', ids: ['a'], text: 'What next?', extra: [], kind: 'ask', revision: 'first' }
-  const data = { areas: { releases: "on", team_reviews: "on" }, at: 1, projects: [], needs: [need], releases: [], history: [], ...extra }
+  const data = { areas: { releases: "on", team_reviews: "on" }, at: 1, projects: [], needs: [need], releases: [],
+    history: [], ...extra }
   const keys = new Map<string, string>()
   const posts: string[] = []
   const messages: string[] = []
@@ -447,7 +449,8 @@ test('a card takes its title from any tracker key and reads a custom step as wor
     repos: { shop: { github: 'acme/shop', tracker: {
       key_pattern: '#\\d+', issue_url: 'https://github.com/acme/shop/issues/{key}' } } },
     projects: [{ id: 'P', name: 'Shop', repo: 'shop', items: [item], workers: [], prs: [], log: [],
-      issues: [{ key: '#12', title: 'Faster cart', state: 'IN_PROGRESS', url: 'https://github.com/acme/shop/issues/12' }] }],
+      issues: [{ key: '#12', title: 'Faster cart', state: 'IN_PROGRESS',
+        url: 'https://github.com/acme/shop/issues/12' }] }],
   })
   assert.equal(document.querySelector('.box .name')!.textContent, 'Faster cart')
   assert.equal(document.querySelector('.box .pill.sp')!.textContent, 'my long step')
@@ -625,4 +628,71 @@ test('plans, guides and requests keep ordinary URLs and reject unsupported schem
   assert.ok(plan.textContent?.includes('<aside>plain text</aside>'))
   document.querySelector<HTMLElement>('[data-view="reviews"]')!.click()
   assert.deepEqual(targets(document, '.rev .guide a'), links.slice(4))
+})
+
+test('a screenshot opens full size, steps through its own row and closes with Escape', async () => {
+  const item = { Item: 'cart', Phase: 'BUILDING', _phase: { phase: 'BUILDING' },
+    _shots: ['01-home_page.png', '02-cart.png'] }
+  await replyScreen({ projects: [{ id: 'P', name: 'Shop', items: [item], workers: [], prs: [], log: [] }] })
+  const caption = () => document.querySelector('.lbtools span')!.textContent
+  const key = (name: string) => document.dispatchEvent(
+    Object.assign(new window.Event('keydown', { cancelable: true }), { key: name }))
+  document.querySelector<HTMLElement>('.shots a img')!.click()
+  const box = document.querySelector('#lightbox')!
+  assert.ok(box.classList.contains('on'))
+  assert.equal(caption(), 'home page · 1 / 2')
+  key('ArrowRight')
+  assert.equal(caption(), 'cart · 2 / 2')
+  key('ArrowRight')
+  assert.equal(caption(), 'home page · 1 / 2')
+  document.querySelector<HTMLElement>('.lbzoom')!.click()
+  assert.ok(document.querySelector('.lbimage')!.classList.contains('zoom'))
+  assert.ok(box.classList.contains('on'))
+  key('Escape')
+  assert.ok(!box.classList.contains('on'))
+})
+
+test('History, outside writes and local servers are listed with their state', async () => {
+  await replyScreen({
+    history: [{ name: 'Shop', active: true, items: [
+      { item: 'cart_totals', prs: [4], issues: [], done: '2026-01-02' },
+      { item: 'late', prs: [], issues: [], pending: true }] }],
+    actions: [{ at: '2026-01-02T10:00:00', kind: 'push', argv: ['git', 'push'], item: 'cart', exit_code: 1 }],
+    services: [{ state: 'STALE', why: 'Its workspace is gone', ports: [3000], folder: '/tmp/app', age_h: 2, pid: 7 }],
+    docker: [{ name: 'db', count: 1, ports: [5432] }],
+  })
+  assert.ok(document.querySelector('#actions')!.textContent!.includes('exit 1'))
+  assert.ok(document.querySelector('.svchead')!.textContent!.includes('1 dev server · 1 Docker container'))
+  assert.ok(document.querySelector('[data-cleanup]')!.textContent!.includes('Free 1 stale port'))
+  document.querySelector<HTMLElement>('[data-view="history"]')!.click()
+  const rows = Array.from(document.querySelectorAll('#histlist .relpr'), row => row.textContent!)
+  assert.ok(rows[0].includes('Cart totals') && rows[0].includes('#4') && rows[0].includes('finished 2026-01-02'))
+  assert.ok(rows[1].includes('verification pending'))
+})
+
+test('a link that Orca does not answer says so and can be used again', async () => {
+  const { alerts } = await replyScreen({ dispatcher: 'desk' }, () => Promise.reject(Error('no connection')))
+  const link = document.querySelector<HTMLElement>('.talk')!
+  link.click()
+  assert.ok(link.querySelector('.spin'))
+  await tick()
+  assert.ok(alerts[0].startsWith('Mission Control did not answer'))
+  assert.ok(!link.querySelector('.spin'))
+})
+
+test('two PRs that ship in one run get one button, on the newest', async () => {
+  const other = { ...run, run_id: 41 }
+  const prs = [change, ...['c', 'd'].map(sha => ({ ...change, sha, run: other, no_run: 'ships above' }))]
+  await replyScreen({ releases: [{ ...app, prs }] })
+  document.querySelector<HTMLElement>('[data-view="releases"]')!.click()
+  assert.deepEqual(Array.from(document.querySelectorAll('#rellist .relpr .acts'), cell => cell.textContent!.trim()),
+    ['Release latest', 'Release up to here', 'ships above'])
+})
+
+test('a refresh without a change keeps the project tabs, so that focus and an open select stay', async () => {
+  const projects = ['A', 'B'].map(id => ({ id, name: id, items: [], workers: [], prs: [], log: [] }))
+  const { screen } = await replyScreen({ projects })
+  const tab = document.querySelector('.tab')
+  await screen.refresh()
+  assert.ok(document.querySelector('.tab') === tab)
 })
