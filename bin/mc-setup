@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import atomic, build, config, doctor, ignore, orca, panel, proc, projects, setup_draft
+from lib import atomic, build, config, doctor, ignore, orca, panel, proc, projects, quick, setup_draft
 from lib.scan import local_repo, releases
 
 HOME = Path(config.HOME)
@@ -109,6 +109,7 @@ def suggest_releases(path):
 
 def adopt():
     """Switch the home to this runtime after an install or update. A running panel watchdog follows the link."""
+    quick.ensure()
     build.ensure()
     link, target = HOME / 'bin', Path(config.PLUGIN, 'bin')
     if link.is_symlink() and link.readlink() == target:
@@ -171,22 +172,14 @@ def prepare():
     atomic.write_json(cache / 'setup-proposal.json', proposal, indent=2)
 
 
-def create(path, text):
-    try:
-        with path.open('x', encoding='utf-8') as f:
-            f.write(text)
-    except FileExistsError:
-        pass
-
-
 def scaffold():
     """Only for a new portfolio. Never rewrite a person's existing board or guess their tracker project."""
     cfg = config.load()
     if projects.all_projects() or (ROOT / 'index.md').exists():
         raise ValueError('Portfolio already exists. Resume from its existing boards and index.')
     for repo in cfg.repos:
-        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', repo.id) or repo.id.upper() == 'REVIEWS':
-            raise ValueError('Use a simple repository id other than REVIEWS.')
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', repo.id) or repo.id.upper() in ('REVIEWS', quick.ID):
+            raise ValueError(f'Use a simple repository id other than REVIEWS and {quick.ID}.')
         if (ROOT / repo.id).exists():
             raise ValueError('Project directory already exists. Resume without replacing it.')
     ROOT.mkdir(exist_ok=True)
@@ -198,13 +191,12 @@ def scaffold():
         folder = ROOT / repo.id
         folder.mkdir()
         tracker = 'tracker_project: *\n' if cfg.area('tracker', repo.id).skill == 'tracker-files' else ''
-        create(folder / 'WORKFLOW.md', f'---\nname: {repo.id}\nrepo: {repo.id}\n{tracker}status: ACTIVE\n'
+        atomic.create(folder / 'WORKFLOW.md', f'---\nname: {repo.id}\nrepo: {repo.id}\n{tracker}status: ACTIVE\n'
                f'priority: {n}\nallow:\n  merge_queue: {merge}\n---\n')
-        create(folder / 'board.md', f'# {repo.id}\n\n## Items\n\n'
-               '| Item | Issues | Orca workspace (branch) | Ports | PR | Phase | Workers (dispatch ids) | Attempts | Waiting for | Last event |\n'
-               '|---|---|---|---|---|---|---|---|---|---|\n\n## Decisions\n\n## Log\n')
+        atomic.create(folder / 'board.md', quick.BOARD.format(name=repo.id))
         index.append(f'| {repo.id} | {repo.id} | {n} | ACTIVE | Ready |')
-    create(ROOT / 'index.md', '\n'.join(index) + '\n')
+    quick.ensure(cfg.writes['merge'])
+    atomic.create(ROOT / 'index.md', '\n'.join(index) + '\n')
     build.ensure()
 
 

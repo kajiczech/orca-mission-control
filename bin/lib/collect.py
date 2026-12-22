@@ -8,7 +8,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from lib import (actions, areas, atomic, config, cost, doctor, gh, machine, needs, orca, phases, proc, projects, reviews,
+from lib import (actions, areas, atomic, config, cost, doctor, gh, machine, needs, orca, phases, proc, projects, quick, reviews,
                  selfcheck, shipping, snapshot, usage, workspaces)
 
 
@@ -495,7 +495,7 @@ def collect():
         data['projects'].append({
             'id': project.id, 'name': project.workflow.get('name', ''), 'tracker_url': url if url.startswith('http') else None,
             'tracker_project': url or None, 'repo': project.repo.id,
-            'tracker': tracker_describe(project.repo_id, errors) if url else {},
+            'tracker': tracker_describe(project.repo_id, errors) if url or quick.is_quick(project.id) else {},
             'issues': tracker_issues(project, errors),
             'workers': agents[project.id],
             'prs': prs, 'items': project.board.items, 'log': project.board.log(),

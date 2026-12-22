@@ -5,7 +5,7 @@ counts as a new finding, so no text holds an age or another number that changes 
 import re
 import time
 
-from lib import phases, projects
+from lib import phases, projects, quick
 
 
 ENDED = {'DONE', 'CANCELED'}
@@ -87,7 +87,7 @@ def intake_findings(project, now):
 
 def project_findings(project):
     pid, out = project['id'], {}
-    if not project.get('tracker_project'):
+    if not project.get('tracker_project') and not quick.is_quick(pid):
         out[f'no-tracker-project:{pid}'] = f"{pid} has no tracker_project in its WORKFLOW.md: add the tracker's project reference"
     for name, items in (project.get('bad_lines') or {}).items():
         out[f'bad-lines:{pid}:{name}'] = (

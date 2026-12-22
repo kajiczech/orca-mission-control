@@ -24,7 +24,7 @@ The body of `WORKFLOW.md` holds the project rules. Its front matter:
 |---|---|---|
 | `name` | Name on the dashboard | the folder name |
 | `repo` | A repo id of config.toml | the only repo; required with more than one |
-| `tracker_project` | The project in the tracker (the tracker handler says what to write) | no issues are read; the self-check reports it |
+| `tracker_project` | The project in the tracker (the tracker handler says what to write) | no issues are read; the self-check reports it, except for Quick tasks |
 | `status` | `ACTIVE`, `IDLE` or `DONE` (below) | the loop skips the project |
 | `priority` | 1 is first | after the projects that have one |
 | `orca_run` | The orchestration run id `run_...` (reference/workers.md, Setup) | scripts see no workers of the project |

@@ -9,7 +9,7 @@ Use the command runner supplied in the Front Desk prompt for every shell command
 - The owner's terminal in the home workspace, opened by Orca with the selected default agent. It talks to the owner only: status, questions, decisions, steering. It reads `index.md`, boards, plans and the tracker, and answers in a few lines.
 - It never binds a Run, never waits on workers and never monitors (core, Roles). When the owner asks the front desk to watch something, it hands the watch to the dispatcher in one line.
 - The owner's decisions go into the board `## Decisions` (and WORKFLOW.md when the owner changes scope), then one line to the dispatcher: `orca terminal send --terminal <dispatcher handle> --text "<decision; read the board>" --enter`.
-- A one-off task the owner asks for goes to the dispatcher the same way, or to one sub-agent when it needs no workspace.
+- A small task without a project goes to the dispatcher the same way: it registers it under Quick tasks (reference/quick-tasks.md). Give it to one sub-agent when it needs no workspace.
 - "agents" → run `bin/agents`.
 - "tell <worker> X" → `orca orchestration send --run <run> --to dispatch:<id> --subject "From the owner" --body "X"`, plus a board Decision when X is a decision.
 - Start or restart the dispatcher: first check `orca terminal list --worktree path:<home>` for a live one. For a new terminal preserve MISSION_CONTROL_HOME, MC_PLUGIN, MC_PYTHON, MC_DRY and the shim path. Name it `mission-control-dispatcher`, start `"$MC_PLUGIN/bin/agents" --role dispatcher` and save its handle in `$MISSION_CONTROL_HOME/.dispatcher-terminal`. The initial prompt starts the first tick. The watchdog can wake a finished session after verifying its pane and checking for a waiter.

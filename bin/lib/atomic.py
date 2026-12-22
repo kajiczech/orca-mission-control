@@ -18,6 +18,15 @@ def write(path, text):
         raise
 
 
+def create(path, text):
+    """Write a new file. An existing one stays as it is."""
+    try:
+        with open(path, 'x', encoding='utf-8') as f:
+            f.write(text)
+    except FileExistsError:
+        pass
+
+
 def symlink(target, path):
     """Point path at target, replacing an older link in one step."""
     tmp = f'{path}.{os.getpid()}.tmp'

@@ -9,6 +9,7 @@ Each item gets its own handling. The table below is a default, not a rule. When 
 | Item | Plan | Item agent's checks | Manual test | OWNER_TRY |
 |---|---|---|---|---|
 | Bug fix: small, no data model, no payments, no public API change | triage writes a 5-line plan; the dispatcher signs off | audit + one review | only if a screen changes | no |
+| Quick task (the `QUICK` project, quick-tasks.md) | no | audit + one review | only if a screen changes | only if a screen or a behaviour changes |
 | Feature, or any data model, payments or public API change | DESIGN + PLAN_REVIEW + SIGNOFF cases | audit + one review + re-check | yes, every role | by the WORKFLOW's `human_test_default` |
 
 Examples of departures: a one-line config fix needs no audit; a UI-only change gets the manual test and screenshots but a light review; a risky concurrency fix gets an extra reviewer or a reproduction test first; a spike needs no PR gates at all. Write each skip or added step to gates.jsonl (dashboard-data.md).
