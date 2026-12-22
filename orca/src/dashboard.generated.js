@@ -3006,6 +3006,7 @@ function createShots({ localStorage, shotAttribute }) {
 }
 
 // ../bin/ui/tabs.js
+var activeItems = ({ active_count: count, items }) => count ?? items.length;
 function createTabs({ location }) {
   const nav = document.getElementById("tabs");
   const list2 = nav.querySelector(".tablist"), picker = nav.querySelector("select");
@@ -3021,13 +3022,14 @@ function createTabs({ location }) {
     const label = id === name ? "" : esc(id);
     return url ? link2(url, (label || "Tracker") + " \u2197", "", "Open in tracker") : label;
   }
-  function tab({ id, name, workers }, needs, selected) {
+  function tab(project, needs, selected) {
+    const { id, name, workers } = project, active = activeItems(project);
     const pending = new Set(needs.filter((need) => need.project === id).map((need) => need.item || need.id)).size;
     const running = workers.filter((w) => !w.idle).length;
-    const label = esc([name, running && plural(running, "agent"), pending && pending + " pending"].filter(Boolean).join(" \xB7 "));
+    const label = esc([name, active && plural(active, "item"), running && plural(running, "agent"), pending && pending + " pending"].filter(Boolean).join(" \xB7 "));
     return `<a class="tab ${selected ? "on" : ""}" href="#${encodeURIComponent(id)}" aria-label="${label}"
       title="${label}" ${selected ? 'aria-current="page"' : ""}>
-      ${esc(name)}${pending ? `<span class="tc warn">${pending}</span>` : ""}</a>`;
+      ${esc(name)}${active ? `<span class="count">${active}</span>` : ""}${pending ? `<span class="tc warn">${pending}</span>` : ""}</a>`;
   }
   let shown = "";
   function renderTabs(projects, needs, current) {
@@ -3182,7 +3184,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       <div class="l"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="${STAT_ICONS[icon]}"/></svg>${label}</div></div>`;
-    byId("stats").innerHTML = stat("needs", "Needs you", needs.length, needs.length ? "alert" : "") + stat("agents", "Agents running", total((p) => p.workers.filter((w) => !w.idle).length)) + stat("items", "Items", total((p) => p.active_count ?? p.items.length)) + stat("prs", "Open PRs", total((p) => p.prs.filter((pr) => pr.state === "OPEN").length));
+    byId("stats").innerHTML = stat("needs", "Needs you", needs.length, needs.length ? "alert" : "") + stat("agents", "Agents running", total((p) => p.workers.filter((w) => !w.idle).length)) + stat("items", "Items", total(activeItems)) + stat("prs", "Open PRs", total((p) => p.prs.filter((pr) => pr.state === "OPEN").length));
   }
   function needCard(data, need) {
     const project = data.projects.find((p) => p.id === need.project);
@@ -3427,6 +3429,7 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{
 .tab:hover{text-decoration:none;color:var(--fg)}.tab:focus-visible{outline-offset:-2px}
 .tab.on{color:var(--accent);border-color:var(--accent);font-weight:600}
 .tc.warn{background:var(--warn-soft);color:var(--warn)}
+.tab .count{font-variant-numeric:tabular-nums}
 .tab .tc{font-size:11px;line-height:16px;min-width:16px;text-align:center;padding:0 4px;border-radius:5px}
 .switcher select{
   display:none;width:100%;max-width:320px;background:var(--card);color:var(--fg);

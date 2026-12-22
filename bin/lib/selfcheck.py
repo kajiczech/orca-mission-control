@@ -89,10 +89,11 @@ def project_findings(project):
     pid, out = project['id'], {}
     if not project.get('tracker_project'):
         out[f'no-tracker-project:{pid}'] = f"{pid} has no tracker_project in its WORKFLOW.md: add the tracker's project reference"
-    for name, count in (project.get('bad_lines') or {}).items():
-        out[f'bad-lines:{pid}:{name}:{count}'] = (
-            f'{count} line(s) of {pid}/{name} have no known shape, so the dashboard and autopilot ignore them. Write such lines '
-            'only with bin/mc-update; add a correct line for a result that still matters')
+    for name, items in (project.get('bad_lines') or {}).items():
+        out[f'bad-lines:{pid}:{name}'] = (
+            f"{pid}/{name} has lines with an unknown shape, so the dashboard and autopilot ignore them (items: {', '.join(items)}). "
+            'Record the newest result of each item again with bin/mc-update: its next correct line ends this message'
+            "; tell its item agent to use only bin/mc-update --gate")
     live = [str(item.get('Item')) for item in project['items'] if not is_done(item) and (prs := pull_requests(project, item))
             and all((pr.get('release') or {}).get('state') == 'released' for pr in prs)]
     if live:

@@ -301,19 +301,25 @@ def services(snap, items, errors):
 # --- needs -----------------------------------------------------------------------------------------------------
 
 def bad_lines(project, name):
-    """How many lines of the last day in a gates or needs file no reader can use. An old wrong line cannot be repaired,
-    because the file is append only. A line without a time is as old as the next line that has one."""
+    """The items with a line of the last day that no reader can use, in a gates or needs file ('?' when it names none).
+    The file is append only, so a later correct line settles the wrong ones before it: one of the same item, or any line
+    for '?'. A line without a time is as old as the next line that has one."""
     file = project.path(name)
     if not os.path.isfile(file):
-        return 0
-    after, bad = time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(file))), 0
+        return []
+    after = time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(file)))
     yesterday = time.strftime('%Y-%m-%d %H:%M', time.localtime(time.time() - 86400))
+    settled, bad = set(), set()
     for row in reversed(projects.parsed_lines(file)):
         after = projects.stamp((row or {}).get('time')) or after
         if after < yesterday:
             break
-        bad += row is None or (name == 'gates.jsonl' and (row.get('verdict') not in projects.VERDICTS or not row.get('step')))
-    return bad
+        item = str((row or {}).get('item') or '?')
+        if row is None or (name == 'gates.jsonl' and (row.get('verdict') not in projects.VERDICTS or not row.get('step'))):
+            bad |= {item} - settled
+        else:
+            settled |= {item, '?'}
+    return sorted(bad)
 
 
 def needs_rows(project_ids):

@@ -9,7 +9,7 @@ import { reviewCheck } from './review-check.js'
 import { createReviews, isReady } from './reviews.js'
 import { createServices } from './services.js'
 import { createShots } from './shots.js'
-import { createTabs } from './tabs.js'
+import { activeItems, createTabs } from './tabs.js'
 import { itemTitle, link, pill, plural, SPIN, words } from './text.js'
 
 const byId = id => document.getElementById(id);
@@ -162,7 +162,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
         <path d="${STAT_ICONS[icon]}"/></svg>${label}</div></div>`;
     byId('stats').innerHTML = stat('needs', 'Needs you', needs.length, needs.length ? 'alert' : '')
       + stat('agents', 'Agents running', total(p => p.workers.filter(w => !w.idle).length))
-      + stat('items', 'Items', total(p => p.active_count ?? p.items.length))
+      + stat('items', 'Items', total(activeItems))
       + stat('prs', 'Open PRs', total(p => p.prs.filter(pr => pr.state === 'OPEN').length));
   }
   function needCard(data, need){

@@ -32,7 +32,7 @@ Use a fresh sub-agent for every critic. If unavailable, request an independent w
 
 - Build, test, commit; fix every audit finding and every review gate finding; skip a finding only when the fix breaks a repo rule or the plan, and write why in the report.
 - Run OWNER_TRY rounds directly with the owner.
-- Write each gate result to `projects/<project>/gates.jsonl` and each report to `projects/<project>/plans/<item>-<gate>.md`.
+- Record each gate result with `<home>/bin/mc-update <project> <item> --gate <STEP>=PASS|FAIL|SKIP --head <sha> --report <file> --waiting "..." --event "..."`. Never write to gates.jsonl by hand: the dashboard and autopilot ignore a line with another shape. Write each report to `projects/<project>/plans/<item>-<gate>.md`.
 - Start and stop your own servers, test databases and simulators on your ports.
 - Push, open the PR, link it in the tracker and in Orca, fix CI, resolve merge conflicts, rerun flaky jobs on your PR, answer review findings, and do what the approval handler says for your PR.
 - Move your issues to `IN_REVIEW` through the tracker handler when the PR opens.

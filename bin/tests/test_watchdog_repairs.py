@@ -99,8 +99,8 @@ class Reminders(unittest.TestCase):
         self.key = 'unknown-phase:P:x'
         self.state = {'seen': {self.key: dict(sent=4, first=1000, last_sent=8000, pending=True, text='drift')}}
 
-    def tick(self, ready=False):
-        found = {self.key: ('drift', 'drift')}
+    def tick(self, ready=False, kind='stalled'):
+        found = {self.key: (kind, 'drift')}
         if ready:
             found['dispatcher:ready'] = ('idle', 'wake')
         self.problems.return_value = (found, 'terminal')
@@ -151,6 +151,16 @@ class Reminders(unittest.TestCase):
             self.tick(True)
             self.now.return_value += self.w.POLL_S
         self.assertLessEqual(sum('drift' in call.args[1] for call in self.send.call_args_list), 3 + 6)
+        self.notify.assert_called_once()
+
+    def test_the_owner_never_hears_about_notes_that_only_the_dispatcher_can_repair(self):
+        for key, alerts in [('bad-lines:P:gates.jsonl', []), ('doctor:gh', ['drift'])]:
+            self.key, self.state['seen'] = key, {}
+            for _ in range(30):
+                self.tick(True, 'drift')
+                self.now.return_value += self.w.POLL_S
+            self.assertGreaterEqual(self.state['seen'][key]['sent'], 3)
+            self.assertEqual(self.state['alerts'], alerts)
         self.notify.assert_called_once()
 
     def test_one_unreadable_snapshot_keeps_the_findings_for_a_while(self):

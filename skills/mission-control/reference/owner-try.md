@@ -24,5 +24,5 @@ Read this when an item reaches OWNER_TRY. The item agent runs it directly with t
 
 ## Done
 
-- Done when the owner says it is good: write `OWNER_TRY` PASS to gates.jsonl, close the needs.jsonl ask, and go on to AUDIT.
+- Done when the owner says it is good: record it with `bin/mc-update --gate OWNER_TRY=PASS --resolve <ask id>` (dashboard-data.md), and go on to AUDIT.
 - After the review rounds, ping the owner again only if a fix changed what the owner sees.

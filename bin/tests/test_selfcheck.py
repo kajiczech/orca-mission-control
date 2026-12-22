@@ -118,22 +118,27 @@ class BoardAgainstReality(unittest.TestCase):
 
     def test_lines_that_no_reader_can_use(self):
         found = data(phase='BUILDING')
-        found['projects'][0]['bad_lines'] = {'gates.jsonl': 3}
+        found['projects'][0]['bad_lines'] = {'gates.jsonl': ['cart']}
         self.assertEqual(keys(found), ['bad-lines'])
 
-    def test_only_wrong_lines_of_the_last_day_count(self):
+    def test_a_wrong_line_counts_for_a_day_or_until_a_correct_one_follows(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         project = mock.Mock(path=lambda name: f'{folder}/{name}')
-        old, new = '2020-01-01 10:00', time.strftime('%Y-%m-%d %H:%M')
-        good = {'item': 'a', 'step': 'REVIEW', 'verdict': 'PASS'}
-        def count(*rows):
+        new = time.strftime('%Y-%m-%d %H:%M')
+        good = {'item': 'a', 'step': 'REVIEW', 'verdict': 'PASS', 'time': new}
+        old, other = {**good, 'time': '2020-01-01 10:00'}, {**good, 'item': 'b'}
+        wrong = {'item': 'a', 'gate': 'REVIEW', 'verdict': 'PASS'}
+
+        def items(*rows):
             with open(f'{folder}/gates.jsonl', 'w') as f:
                 f.write('\n'.join(row if isinstance(row, str) else json.dumps(row) for row in rows) + '\n')
             return collect.bad_lines(project, 'gates.jsonl')
-        self.assertEqual(count('{broken', {**good, 'time': old}), 0)
-        self.assertEqual(count({**good, 'time': old}, '{broken'), 1)
-        self.assertEqual(count({**good, 'time': old, 'verdict': 'OK'}, {**good, 'time': new, 'verdict': 'OK'}, {**good, 'time': new}), 1)
-        self.assertEqual(collect.bad_lines(project, 'needs.jsonl'), 0)
+        self.assertEqual(items(wrong, '{broken', old), [])
+        self.assertEqual(items(old, '{broken', wrong), ['?', 'a'])
+        self.assertEqual(items(wrong, '{broken', other), ['a'])
+        self.assertEqual(items(wrong, '{broken', good), [])
+        self.assertEqual(items(good, {**good, 'verdict': 'FIX'}), ['a'])
+        self.assertEqual(collect.bad_lines(project, 'needs.jsonl'), [])
 
     def test_a_failed_orca_read_reports_no_missing_agent(self):
         self.assertEqual(keys({**data(phase='SHEPHERD', path='/w/a'), 'errors': {'workers:run_1': 'offline'}}), [])

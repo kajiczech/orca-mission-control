@@ -11,7 +11,7 @@ Every 3 minutes:
     4. idle dispatcher: dispatcher at its prompt, no bin/wait-event running
 A problem that lasts past its grace time is sent to the dispatcher terminal as one WATCHDOG message.
 The same problem is sent again every 15 minutes, and every 4 hours after 3 deliveries. Then it also goes to watchdog.json, which the
-dashboard shows under "Needs you", and to a macOS notification. A source Orca cannot read is skipped, never
+dashboard shows under "Needs you", and to a macOS notification, except drift: only the dispatcher can repair its own notes. A source Orca cannot read is skipped, never
 read as "nothing there". Restarts itself in place when its code (this file, bin/autopilot, bin/lib) changes,
 and continues with the new runtime after a plugin update (the home's bin link).
 """
@@ -223,7 +223,7 @@ def delivered(entry, now):
     entry['sent'] += 1
     entry['last_sent'] = now
     entry['pending'] = False
-    if entry['sent'] == ESCALATE_AFTER and not dry():
+    if entry['sent'] == ESCALATE_AFTER and entry.get('for_owner') and not dry():
         notify(entry['text'])
 
 
@@ -234,6 +234,7 @@ def track(seen, found, now):
         del seen[key]
     for key, (kind, text) in found.items():
         entry = seen.setdefault(key, {'first': now - (10 ** 6 if dry() else 0), 'sent': 0, 'last_sent': 0})
+        entry['for_owner'] = kind != 'drift' or key.startswith('doctor:')  # a broken installation needs a person
         if entry.get('text') != text or (entry.get('pending') and not entry.get('queued_at')):
             entry.update(text=text, sent=0, last_sent=0, pending=False)
         if entry.get('pending') and receipt.get(key) == entry['queued_at']:
@@ -281,7 +282,7 @@ def tick(state):
     elif ready and handle and available:
         wake_dispatcher(handle, pending, ready[1], now)
     state['wake_waiter'] = available and any(e.get('pending') for e in pending)
-    state['alerts'] = [e['text'] for e in seen.values() if e['sent'] >= ESCALATE_AFTER]
+    state['alerts'] = [e['text'] for e in seen.values() if e['sent'] >= ESCALATE_AFTER and e.get('for_owner')]
     return state
 
 

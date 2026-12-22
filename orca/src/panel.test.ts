@@ -212,17 +212,19 @@ test('Reviews cannot request a scan while syncing or previewing', async () => {
   }
 })
 
-test('project switcher keeps only pending counts and links the current ID without a second heading', async () => {
+test('project switcher shows active and pending counts and links the current ID without a second heading', async () => {
   const first = { id: 'P-1', name: 'Checkout', items: [], prs: [], log: [], workers: [],
     tracker_url: 'https://linear.app/example/project/checkout' }
-  const projects = [first, { ...first, id: 'P-2', name: 'Cart', workers: [{ idle: false, title: 'Shop' }] }]
+  const projects = [first, { ...first, id: 'P-2', name: 'Cart', active_count: 3, workers: [{ idle: false, title: 'Shop' }] }]
   const { screen } = await replyScreen({ projects,
     needs: [{ id: 'a', ids: ['a'], text: 'Continue?', project: 'P-2', extra: [], kind: 'ask' }] })
   const tabs = document.querySelectorAll<HTMLAnchorElement>('#tabs .tab')
   assert.equal(tabs.length, 2)
   assert.equal(tabs[0].getAttribute('aria-current'), 'page')
   assert.equal(tabs[1].querySelector('.warn')?.textContent, '1')
-  assert.equal(tabs[1].title, 'Cart · 1 agent · 1 pending')
+  assert.equal(tabs[1].querySelector('.count')?.textContent, '3')
+  assert.equal(tabs[0].querySelector('.count'), null)
+  assert.equal(tabs[1].title, 'Cart · 3 items · 1 agent · 1 pending')
   assert.ok(!tabs[1].textContent!.includes('agent'))
   assert.equal(document.querySelector('.project-ref a')?.getAttribute('href'), first.tracker_url)
   assert.equal(document.querySelector('.phead'), null)

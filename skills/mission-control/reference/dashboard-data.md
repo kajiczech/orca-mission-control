@@ -58,7 +58,7 @@ A reply of the owner in an item's chat or terminal counts like a dashboard reply
 
 - Write the real facts. Leave out `--phase` when the step did not change.
 - Use `--resolve` only for the asks that were answered, once per ask. Leave it out for progress.
-- Gate evidence goes to gates.jsonl separately.
+- Add `--gate <STEP>=<VERDICT>` when the reply is also a gate result.
 - A paused or done item: the dispatcher checks the reopening first.
 
 ## events.jsonl: projects/<P>/events.jsonl

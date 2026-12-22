@@ -18,7 +18,7 @@ Check, in this order:
 6. **Size and shape**: no giant function or file grown past the repo's norm; deep nesting is flattened; names say what things are.
 7. **Repo rules**: the AGENTS.md and rule files of the touched code.
 
-Output: a list of findings, each with `path:line`, the severity (BLOCKER, SHOULD, NIT), what is wrong and the fix. Then `AUDIT PASS` (no BLOCKER or SHOULD left) or `AUDIT FAIL`. Write it to `projects/<project>/plans/<item>-audit.md` and a gates.jsonl line with the head sha.
+Output: a list of findings, each with `path:line`, the severity (BLOCKER, SHOULD, NIT), what is wrong and the fix. Then `AUDIT PASS` (no BLOCKER or SHOULD left) or `AUDIT FAIL`. Write it to `projects/<project>/plans/<item>-audit.md` and record the gate with `bin/mc-update --gate AUDIT=<verdict> --head <sha>`.
 
 A team may point `[areas.audit] skill` at its own audit skill instead.
 

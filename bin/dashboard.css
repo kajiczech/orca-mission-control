@@ -137,6 +137,7 @@ button:not(:disabled):hover,.testbtn:hover,.relbtn:hover{
 .tab:hover{text-decoration:none;color:var(--fg)}.tab:focus-visible{outline-offset:-2px}
 .tab.on{color:var(--accent);border-color:var(--accent);font-weight:600}
 .tc.warn{background:var(--warn-soft);color:var(--warn)}
+.tab .count{font-variant-numeric:tabular-nums}
 .tab .tc{font-size:11px;line-height:16px;min-width:16px;text-align:center;padding:0 4px;border-radius:5px}
 .switcher select{
   display:none;width:100%;max-width:320px;background:var(--card);color:var(--fg);
