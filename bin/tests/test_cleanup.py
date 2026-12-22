@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from lib import config, machine, orca, proc, projects, snapshot
-from tests.test_phases import load_script
+from testing.homes import load_script
 
 BOARD = '''# shop
 

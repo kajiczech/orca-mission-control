@@ -2,19 +2,15 @@
 import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 
 from lib import config, proc, projects
-
-BASE = Path(config.PLUGIN, 'bin', 'testing', 'home_config.toml').read_text()
+from testing.homes import make_home
 
 
 class Scaffold(unittest.TestCase):
     def scaffold(self, writes=''):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'home'
-        self.home.mkdir()
-        (self.home / 'config.toml').write_text(BASE + writes)
+        self.home = Path(make_home(writes))
         self.run_setup()
         return projects.Project(str(self.home / 'projects' / 'shop'))
 
