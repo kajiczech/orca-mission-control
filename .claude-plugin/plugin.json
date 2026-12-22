@@ -1,7 +1,7 @@
 {
   "name": "orca-mission-control",
   "version": "0.1.0",
-  "description": "Mission Control runs a developer's flow of work with Claude Code agents in Orca workspaces: issues in, designs, builds, checks, reviews and merges, with one local dashboard and only the real decisions left to the owner.",
+  "description": "Mission Control runs a developer's flow of work with AI agents in Orca workspaces: issues in, designs, builds, checks, reviews and merges, with one local dashboard and only the real decisions left to the owner.",
   "author": {"name": "The Mission Control authors"},
   "license": "MIT",
   "keywords": ["orca", "agents", "workflow", "dashboard", "pull-requests"]

@@ -3,7 +3,6 @@ import { mount } from './dashboard.generated.js'
 import { button, div, el } from './dom'
 import { actionTimeout, origin, type Action, type Request } from './protocol'
 
-const dashboard = window as Window & { lastData?: unknown }
 const bridge = window.orca.plugin
 const request = (input: Request) => bridge.request('dashboard.request', input, { timeoutMs: actionTimeout + 10000 })
 const storage = (() => {
@@ -24,14 +23,9 @@ const location = {
   },
   set hash(id: string) {
     storage.setItem('project', decodeURIComponent(id.replace(/^#/, '')))
-    redraw()
+    app.redraw()
   },
 }
-function redraw() {
-  const data = dashboard.lastData
-  if (data) app.redraw()
-}
-
 const style = el(
   'style',
   '',

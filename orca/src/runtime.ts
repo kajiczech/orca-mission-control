@@ -18,6 +18,11 @@ export const plugin = join(root, version)
 export const path = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'),
   '/Applications/Orca.app/Contents/Resources/bin', process.env.PATH].join(':')
 
+function run(script: string, args: string[], timeout: number, candidate = '') {
+  return execute('python3', ['-I', '-B', join(plugin, 'bin', script), ...args], { cwd: plugin, timeout,
+    env: { ...process.env, ...localOrca, PATH: path, MISSION_CONTROL_HOME: home, MC_CANDIDATE: candidate } })
+}
+
 // Write an entire version to a private staging directory before making it available to terminals.
 export async function provision(dest: string) {
   await mkdir(dirname(dest), { recursive: true, mode: 0o700 })
@@ -45,21 +50,19 @@ export async function provision(dest: string) {
 export type State = { state: 'ready'; port: number; id: string; live?: boolean; activation?: Activation | null } |
   { state: 'new' | 'resume' | 'projects' | 'repair' | 'playbook' }
 let installed: Promise<void> | undefined
-export async function check(prepare = false, candidate = ''): Promise<State> {
+export async function setupState(prepare = false, candidate = ''): Promise<State> {
   if (!prepare && !existsSync(join(home, 'config.toml')))
     return { state: existsSync(join(home, 'setup-draft.toml')) ? 'resume' : 'new' }
   installed ??= provision(plugin).catch(error => { installed = undefined; throw error })
   await installed
-  const { stdout } = await execute('python3', ['-I', '-B', join(plugin, 'bin/mc-setup'), ...(prepare ? ['--prepare'] : ['--status', '--adopt'])],
-    { cwd: plugin, timeout: 10000, env: { ...process.env, ...localOrca, PATH: path, MISSION_CONTROL_HOME: home, MC_CANDIDATE: candidate } })
+  const { stdout } = await run('mc-setup', prepare ? ['--prepare'] : ['--status', '--adopt'], 10000, candidate)
   return JSON.parse(stdout)
 }
 
 export async function startAutomation(revision: string) {
   if (!/^[a-f0-9]{64}$/.test(revision)) return 'Reopen Mission Control to review the current settings.'
   try {
-    await execute('python3', ['-I', '-B', join(plugin, 'bin/mc-setup'), '--start', revision],
-      { cwd: home, timeout: 40000, env: { ...process.env, ...localOrca, PATH: path, MISSION_CONTROL_HOME: home } })
+    await run('mc-setup', ['--start', revision], 40000)
     return ''
   } catch (error) {
     const reason = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.trim()
@@ -68,10 +71,7 @@ export async function startAutomation(revision: string) {
 }
 
 export async function prepareDesk(setup: boolean, candidate: string) {
-  const role = setup ? 'setup' : 'desk'
-  const { stdout } = await execute('python3', ['-I', '-B', join(plugin, 'bin/agents'), '--prepare', '--role', role],
-    { cwd: plugin, timeout: 15000, env: { ...process.env, ...localOrca, PATH: path, MISSION_CONTROL_HOME: home,
-      MC_CANDIDATE: candidate } })
+  const { stdout } = await run('agents', ['--prepare', '--role', setup ? 'setup' : 'desk'], 15000, candidate)
   const { agent, prompt } = JSON.parse(stdout)
   if (typeof agent !== 'string' || !agent || typeof prompt !== 'string' || !prompt)
     throw Error('Invalid Front Desk launch request')

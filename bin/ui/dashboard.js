@@ -1,10 +1,13 @@
 import { reviewCheck } from './review-check.js'
 import { allowedUrl, esc, renderMarkdown } from './markdown.js'
 
+// PLAN_REVIEW -> plan review
+const words = id => String(id || '').replace(/_/g, ' ').toLowerCase();
 const linkTarget = value => allowedUrl(value) ? esc(value) : '#'
 
 export function start({fetch, confirm, alert, localStorage, location, interval, shotAttribute}) {
   // The workflow steps of config.toml in order, and who drives each. Both come from /api.
+  let lastData, pageVersion;
   let PHASES = [], DRIVERS = {};
   // Repos and trackers come from /api (config.toml and each tracker's `describe`).
   let REPOS = {}, DEFAULT_REPO = null;
@@ -70,7 +73,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   const STEP_LABEL = {DESIGN:'design', PLAN_REVIEW:'plan review', SIGNOFF:'your sign-off', BUILDING:'build', OWNER_TRY:'you try it',
     AUDIT:'audit', REVIEW:'review', MANUAL_TEST:'manual test', PUSHED:'push', SHEPHERD:'CI', APPROVAL:'approval', QUEUE:'queue',
     SHIP_CHECK:'release', DONE:'done'};
-  const stepLabel = id => STEP_LABEL[id] || id.replace(/_/g, ' ').toLowerCase();
+  const stepLabel = id => STEP_LABEL[id] || words(id);
   function stageIndex(name){
     const at = PHASES.indexOf(name);
     for (let i = at; i >= 0; i--) {
@@ -120,16 +123,16 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       const gstate = cur < 0 ? 'todo' : last < cur ? 'done' : first <= cur ? 'now' : 'todo';
       return `<div class="dg ${gstate}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
     }).join('');
-    const detail = String(item.Phase || '').replace(/_/g, ' ').toLowerCase();
-    const caption = phase.side === 'QUEUED' || detail === phase.phase?.replace(/_/g, ' ').toLowerCase() ? '' : detail;
+    const detail = words(item.Phase);
+    const caption = phase.side === 'QUEUED' || detail === words(phase.phase) ? '' : detail;
     return `<div class="dstep">${groups}</div>${caption ? `<div class="now-cap">${esc(caption.slice(0, 90))}</div>` : ''}`;
   }
 
   function phasePill(text, phase){
     if (phase.side === 'QUEUED') return '<span class="pill p-mute">queued</span>';
     if (phase.side === 'PAUSED') return '<span class="pill p-mute">paused</span>';
-    if (phase.side) return `<span class="pill p-warn">${esc(phase.side.replace('_',' ').toLowerCase())}</span>`;
-    if (phase.phase) return `<span class="pill sp">${esc(phase.phase.replace('_',' ').toLowerCase())}</span>`;
+    if (phase.side) return `<span class="pill p-warn">${esc(words(phase.side))}</span>`;
+    if (phase.phase) return `<span class="pill sp">${esc(words(phase.phase))}</span>`;
     return `<span class="pill p-mute">${esc(String(text).slice(0,30) || '—')}</span>`;
   }
 
@@ -138,7 +141,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     out.push(pr.state === 'MERGED' ? '<span class="pill p-ok">merged</span>' : pr.state === 'CLOSED' ? '<span class="pill p-bad">closed</span>' : '<span class="pill p-info">open</span>');
     if (pr.isInMergeQueue) out.push(`<span class="pill p-accent">merge queue · ${esc((pr.queue||'').toLowerCase())}</span>`);
     const rd = pr.reviewDecision;
-    if (rd) out.push(`<span class="pill ${rd === 'APPROVED' ? 'p-ok' : rd === 'CHANGES_REQUESTED' ? 'p-warn' : 'p-mute'}">review: ${esc(rd.replace('_',' ').toLowerCase())}</span>`);
+    if (rd) out.push(`<span class="pill ${rd === 'APPROVED' ? 'p-ok' : rd === 'CHANGES_REQUESTED' ? 'p-warn' : 'p-mute'}">review: ${esc(words(rd))}</span>`);
     const ck = pr.checks;
     if (ck) out.push(`<span class="pill ${ck === 'SUCCESS' ? 'p-ok' : ck === 'FAILURE' || ck === 'ERROR' ? 'p-bad' : 'p-info'}">checks: ${esc(ck.toLowerCase())}</span>`);
     return out.join('');
@@ -146,7 +149,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
 
   function issuePill(state){
     const cls = {IN_REVIEW: 'p-info', IN_PROGRESS: 'p-accent', DONE: 'p-ok'}[state] || 'p-mute';
-    return `<span class="pill ${cls}">${esc(String(state).replace(/_/g, ' ').toLowerCase())}</span>`;
+    return `<span class="pill ${cls}">${esc(words(state))}</span>`;
   }
 
   // Shared event handlers work in the browser and in an isolated Orca frame.
@@ -226,7 +229,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   function humanTestLinks(p, it){
     const h = it._human;
     if (!h) return '';
-    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ''))} is not running — the brain is restarting it</span>` : '';
+    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ''))} is not running — the dispatcher is restarting it</span>` : '';
     const test = h.url && h.up !== false ? `<a class="testbtn" href="/testtab?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}" target="_blank">▶ Test here: ${esc(h.url.replace(/^https?:\/\//, ''))} ↗</a>` : '';
     // A review card shows its guide itself.
     const steps = /^review-\d+$/.test(it.Item) ? '' : `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + '/plans/' + h.file)}" target="_blank">Test steps ↗</a>`;
@@ -257,7 +260,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   }
   const post = (path, body) => fetch(path, {method: 'POST', body: body && JSON.stringify(body),
     headers: {'Content-Type': 'application/json', 'X-Mission-Control': path.slice(1).split('?')[0]}});
-  const redraw = () => keepTyping(() => renderView(window.lastData));
+  const redraw = () => { if (lastData) keepTyping(() => renderView(lastData)); };
   // Running clicks and their last answer. A refresh rebuilds the cards, so the page elements cannot hold them.
   const results = new Map();
   async function perform(key, pending, path, body){
@@ -285,7 +288,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   const sending = new Set(), replyErrors = new Map();
   function replyState(box){
     const field = box.querySelector('input'), busy = sending.has(box.dataset.need);
-    field.disabled = busy || !!(window.lastData.dry || window.lastData.syncing);
+    field.disabled = busy || !!(lastData.dry || lastData.syncing);
     const changed = !!box.dataset.changed;
     box.querySelector('.respond').disabled = field.disabled || changed || !field.value.trim();
     const status = box.querySelector('.rstate'), error = replyErrors.get(box.dataset.need);
@@ -462,7 +465,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const schema = prs.filter(p => p.schema);
     if (schema.length) out.push(`API schema changes in ${schema.map(p => '#' + (p.number || p.sha.slice(0, 10))).join(', ')}: release the other apps after this`);
     const first = [...new Set(prs.flatMap(p => p.deploy_first || []))];
-    const firstApp = (window.lastData.releases || []).find(x => x.repo === app.repo && x.deploy_first);
+    const firstApp = (lastData.releases || []).find(x => x.repo === app.repo && x.deploy_first);
     if (first.length) out.push(`Release ${firstApp ? firstApp.name : 'the deploy-first app'} first: this build needs the API schema change of ${first.map(n => '#' + n).join(', ')}, which is not live yet`);
     return out;
   }
@@ -514,7 +517,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
             : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join('') || '<div class="m">No earlier successful production deploy found.</div>'}
         <div class="latest">${resultState('rollback:' + aid(a))}</div></div>`).join('');
   }
-  const relApp = id => (window.lastData.releases || []).find(a => aid(a) === id);
+  const relApp = id => (lastData.releases || []).find(a => aid(a) === id);
   function shipList(prs){ return prs.map(p => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join('\n') || '  (no PR under the app paths; the run ships other changes)'; }
   async function postRelease(action, app, runId, question, label){
     const {key, repo, revision} = app;
@@ -573,8 +576,17 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     for (const {target, contentRect} of entries)
       if (contentRect.width && target.isConnected) fitReviewShots(target.nextElementSibling);
   });
-  function reviewShots(rev, it){
-    return (it._shots || []).map(f => { const u = '/shot?f=' + encodeURIComponent(rev.id + '/screenshots/' + it.Item + '/' + f); const cap = f.split('/').pop().replace(/\.\w+$/, '').replace(/^\d+[-_]/, '').replace(/[-_]/g, ' '); return `<a href="${u}" data-cap="${esc(cap)}"><img loading="lazy" ${shotAttribute}="${u}" alt="${esc(cap)}"><span>${esc(cap)}</span></a>`; }).join('');
+  function shotTiles(project, item){
+    return (item._shots || []).map(file => {
+      const url = '/shot?f=' + encodeURIComponent(`${project.id}/screenshots/${item.Item}/${file}`);
+      const caption = esc(file.split('/').pop().replace(/\.\w+$/, '').replace(/^\d+[-_]/, '').replace(/[-_]/g, ' '));
+      return `<a href="${url}" data-cap="${caption}"><img loading="lazy" ${shotAttribute}="${url}" alt="${caption}">`
+        + `<span>${caption}</span></a>`;
+    }).join('');
+  }
+  function shotHeading(item){
+    return ['Screenshots', item._shots.length, item._shot_run && esc(item._shot_run.replace('run-', 'run ')),
+      item._shot_pending && 'a new run is being taken'].filter(Boolean).join(' · ');
   }
   function reviewGuide(r){
     if (!r.guide) return '<p class="muted">The short summary of the PR comes in a minute.</p>';
@@ -597,7 +609,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (/PREPAR|QUEUED|SETUP|START/.test(t)) return 'preparing';
     if (/DONE/.test(t)) return 'done';
     if (/APPROVED/.test(t)) return '';  // the ✓ Approved badge already says it
-    return t.toLowerCase().replace(/_/g, ' ');
+    return words(t);
   }
   function sinceVerdict(guide){
     const m = String(guide || '').match(/^Recheck:\s*(.+)$/m);
@@ -617,7 +629,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       const r = it._review || {}, n = r.number || String(it.PR || '').match(/\d+/)?.[0] || '';
       const ph = String(it.Phase || '').match(/[A-Z_]{4,}/)?.[0] || it.Phase || '';
       const url = prUrl(n, rev.repo), sent = results.get(approveKey(n, r.head)), approved = r.approved || sent?.ok;
-      const shots = reviewShots(rev, it);
+      const shots = shotTiles(rev, it);
       const files = (r.files || []).map(f => `<div><a href="${url}/files" target="_blank">${esc(f.path)}</a> <span class="add">+${f.add}</span> <span class="del">-${f.del}</span></div>`).join('');
       const det = (k, title, body) => `<details data-k="${n}-${k}" ${open.has(n + '-' + k) || (k === 'shots' && !closed.has(n + '-' + k)) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
       const expanded = open.has(n + '-all') || ((!r.approved || r.since) && !closed.has(n + '-all'));
@@ -626,8 +638,8 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           <div class="m">${esc(r.author || '')} · ${esc(it.Issues || '')} · ${esc(r.branch || '')} · +${r.additions ?? '?'} −${r.deletions ?? '?'} in ${(r.files || []).length} files · ${esc(it.Ports || '')}</div></div>
           ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? 'p-ok' : 'p-warn'}">${esc(reviewStatus(it.Phase))}</span>` : ''}</div></summary>
         <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it) : ''}
-          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} ↗</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed ↗</a>${orcaLink(it._path)}${talkLinks(window.lastData, rev, it)}</div>
-        ${shots ? det('shots', `Screenshots · ${(it._shots || []).length}${it._shot_run ? ` · ${esc(it._shot_run.replace('run-', 'run '))}` : ''}${it._shot_pending ? ' · a new run is being taken' : ''}`, `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + '-shots')}"></button>`) : (it._shot_pending ? '<p class="muted">Screenshots are being taken…</p>' : '')}
+          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} ↗</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed ↗</a>${orcaLink(it._path)}${talkLinks(lastData, rev, it)}</div>
+        ${shots ? det('shots', shotHeading(it), `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + '-shots')}"></button>`) : (it._shot_pending ? '<p class="muted">Screenshots are being taken…</p>' : '')}
         ${r.since ? `<div class="since"><b>Changed since your approval</b> · <a href="${linkTarget(r.since.url)}" target="_blank">diff since approval ↗</a>${sinceVerdict(r.guide)}
           <div class="files">${r.since.commits.map(c => `<div>${esc(c.sha)} ${c.merge ? '<span class="m">merged the base branch into the branch (no own change)</span>' : esc(c.title)} <span class="m">${esc(c.author || '')}</span></div>`).join('')}</div>
           <div class="files m">${r.since.files.map(f => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join('<br>')}</div></div>` : ''}
@@ -647,7 +659,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
   }
   document.addEventListener('click', e => {
     const a = e.target.closest('.views a'); if (!a) return;
-    e.preventDefault(); localStorage.setItem('view', a.dataset.view); if (window.lastData) redraw();
+    e.preventDefault(); localStorage.setItem('view', a.dataset.view); redraw();
   });
 
   const NEED_LABEL = {phase: '', deploy: 'deploy approval', deploy_failed: 'deploy failed', ask: 'Decision', watchdog: 'watchdog'};
@@ -692,15 +704,15 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     return `<div class="latest">${label} · ${esc(time)}${it._session.newer ? ' · Newer than board update' : ''}</div>`;
   }
   function taskTitle(project, item){
-    const keys = String(item.Issues || '').match(/[A-Z]+-\d+/g) || [];
-    const issue = project.issues?.find(i => keys.includes(i.identifier || i.key));
+    const keys = boardKeys(project, item);
+    const issue = project.issues?.find(i => keys.includes(i.key));
     const number = String(item.PR || '').match(/#(\d+)/)?.[1];
     const pr = project.prs.find(p => String(p.number) === number);
     return readableTitle(issue?.title || item._review?.title || pr?.title || item.Item.replace(/[-_]+/g, ' '));
   }
   function needHtml(d, e){
     const p = d.projects.find(x => x.id === e.project), it = p && p.items.find(x => x.Item === e.item);
-    const state = e.phase ? e.phase.replace(/_/g, ' ').toLowerCase() : NEED_LABEL[e.kind];
+    const state = e.phase ? words(e.phase) : NEED_LABEL[e.kind];
     const head = `${e.project_name ? `<span class="pill p-mute">${esc(e.project_name)}</span> ` : ''}${e.item ? `<b>${esc(it ? taskTitle(p, it) : readableTitle(e.item.replace(/[-_]+/g, " ")))}</b> ` : ''}`
       + (state ? `<span class="pill ${e.kind === 'deploy_failed' ? 'p-bad' : 'p-warn'}">${esc(state)}</span> ` : '')
       + (it ? prLinks(it.PR, p.repo) : '') + orcaLink(e.path);
@@ -758,7 +770,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const needs = d.needs || [];
     const cap = document.getElementById('cap');
     cap.style.display = d.usage && d.usage.cap ? 'block' : 'none';
-    if (d.usage && d.usage.cap) cap.textContent = `Usage cap: 5-hour window at ${d.usage.five_hour}% (cap at ${d.usage.cap_at}%). No new work starts until it drops below 80%.`;
+    if (d.usage && d.usage.cap) cap.textContent = `Usage cap: 5-hour window at ${d.usage.five_hour}% (cap at ${d.usage.cap_at}%). No new work starts until it drops.`;
     let agents = 0, prs = 0, items = 0;
     for (const p of d.projects) {
       agents += p.workers.filter(w => !w.idle).length; prs += p.prs.filter(x => x.state === 'OPEN').length; items += p.active_count ?? p.items.length;
@@ -829,7 +841,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           ${(it.ship_blockers || []).length ? `<div class="blockers" title="${esc((it.label_blockers || []).length ? 'Not labelled: ' + it.label_blockers.join('; ') : '')}"><b>Not queued yet:</b> ${it.ship_blockers.map(esc).join(' · ')}</div>` : ''}
           ${show.pr ? `<div class="sub"><h4>Pull request</h4>${prHtml}</div>` : ''}
           ${show.agents ? `<div class="sub"><h4>Agents</h4>${agentHtml}</div>` : ''}
-          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + '/' + it.Item)}" ${SHOTS_CLOSED.has(p.id + '/' + it.Item) ? '' : 'open'}><summary><h4>Screenshots · ${it._shots.length}${it._shot_run ? ` · ${esc(it._shot_run.replace('run-', 'run '))}` : ''}${it._shot_pending ? ' · a new run is being taken' : ''}</h4></summary><div class="shots">${it._shots.map(f => { const u = '/shot?f=' + encodeURIComponent(p.id + '/screenshots/' + it.Item + '/' + f); const cap = f.replace(/\.\w+$/, '').replace(/^\d+[-_]/, '').replace(/[-_]/g, ' '); return `<a href="${u}" data-cap="${esc(cap)}"><img loading="lazy" ${shotAttribute}="${u}" alt="${esc(cap)}"><span>${esc(cap)}</span></a>`; }).join('')}</div></details>` : ''}
+          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + '/' + it.Item)}" ${SHOTS_CLOSED.has(p.id + '/' + it.Item) ? '' : 'open'}><summary><h4>${shotHeading(it)}</h4></summary><div class="shots">${shotTiles(p, it)}</div></details>` : ''}
           ${show.plans ? `<div class="sub"><h4>Plans and reviews</h4><div class="plans">${(it._plans || []).map(f => `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + '/plans/' + f)}" target="_blank">${esc(f.replace(String(it.Item) + '-', '').replace(/\.md$/, ''))} ↗</a>`).join('')}</div></div>` : ''}
           ${show.tracker ? `<div class="sub"><h4>Issues</h4><div>${issueHtml}</div></div>` : ''}
           ${show.ws && ws ? `<div class="ws">workspace · ${esc(ws.slice(0, 60))}</div>` : ''}
@@ -854,7 +866,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
 
   window.addEventListener('hashchange', () => {
     localStorage.setItem('project', decodeURIComponent(location.hash.slice(1)));
-    if (window.lastData) redraw();
+    redraw();
   });
   // A refresh rebuilds the page: keep what the owner is typing (text, focus, cursor) in every note box.
   function fieldKey(f){
@@ -904,14 +916,14 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       }
       if (!r.ok) throw Error('HTTP ' + r.status);
       const d = await r.json();
-      if (window.pageVersion && d.version && d.version !== window.pageVersion && location.reload) { location.reload(); return; }
-      window.pageVersion = window.pageVersion || d.version;
+      if (pageVersion && d.version && d.version !== pageVersion && location.reload) { location.reload(); return; }
+      pageVersion ||= d.version;
       if (d.phase_table) { PHASES = d.phase_table.order;
         DRIVERS = Object.fromEntries(d.phase_table.steps.map(st => [st.name, st.driver])); }
       for (const key of answered) {
         if (!(d.needs || []).some(e => needKey(e) === key)) answered.delete(key);
       }
-      window.lastData = d;
+      lastData = d;
       keepTyping(() => renderView(d));
       document.getElementById('err').style.display = 'none';
       const now = Date.now() / 1000;

@@ -441,6 +441,18 @@ test('the pipeline marks the step that the server found, also an added one', asy
   assert.equal(now(), 'copy check')
 })
 
+test('a card takes its title from any tracker key and reads a custom step as words', async () => {
+  const item = { Item: 'cart', Issues: '#12', Phase: 'MY_LONG_STEP', _phase: { phase: 'MY_LONG_STEP' } }
+  await replyScreen({
+    repos: { shop: { github: 'acme/shop', tracker: {
+      key_pattern: '#\\d+', issue_url: 'https://github.com/acme/shop/issues/{key}' } } },
+    projects: [{ id: 'P', name: 'Shop', repo: 'shop', items: [item], workers: [], prs: [], log: [],
+      issues: [{ key: '#12', title: 'Faster cart', state: 'IN_PROGRESS', url: 'https://github.com/acme/shop/issues/12' }] }],
+  })
+  assert.equal(document.querySelector('.box .name')!.textContent, 'Faster cart')
+  assert.equal(document.querySelector('.box .pill.sp')!.textContent, 'my long step')
+})
+
 test('Releases retains the responsible agent and falls back to the dispatcher after teardown', async () => {
   const workers = [{ tab: 'agent-1', item: 'checkout', title: 'checkout: QA', live: 'live', idle: false }]
   const { screen, field } = await replyScreen({

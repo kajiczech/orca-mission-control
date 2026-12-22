@@ -1,7 +1,7 @@
 import { dashboardRequest, isAction, trackerHosts } from './board'
 import { showLink } from './browser'
 import type { Action } from './protocol'
-import { check, home, prepareDesk, startAutomation, type State } from './runtime'
+import { home, prepareDesk, setupState, startAutomation, type State } from './runtime'
 import { startPipe } from './pipe'
 import type { OrcaWorkerApi } from 'orca/worker'
 
@@ -47,14 +47,16 @@ async function launchDesk(api: OrcaWorkerApi, target: LocalTarget, setup: boolea
   return terminalId
 }
 
-export async function open(api: OrcaWorkerApi, action: Action, inspect = check, prepare = prepareDesk,
+export async function open(api: OrcaWorkerApi, action: Action, inspect = setupState, prepare = prepareDesk,
                            trackers: string[] = []) {
   const target = await workspace(api)
   const setup = action.kind === 'setup'
   const state = await inspect(setup, target.candidate)
   if (!setup && state.state !== 'ready') return 'Finish Setup first.'
-  if (action.kind === 'link' && state.state === 'ready')
-    return showLink(target.path, action.url, undefined, state.port, trackers)
+  if (action.kind === 'link' && state.state === 'ready') {
+    await showLink({ workspace: target.path, url: action.url, dashboardPort: state.port, trackers })
+    return ''
+  }
   if (!setup && action.kind !== 'desk') throw Error('Unsupported action')
   const terminalId = await frontDesk(api, target, setup, prepare)
   const { focused } = await api.host.call('terminal.focus', { terminalId })
@@ -63,7 +65,7 @@ export async function open(api: OrcaWorkerApi, action: Action, inspect = check, 
 
 export default function activate(api: OrcaWorkerApi) {
   api.panels.handle('status', async () => {
-    const result = await check()
+    const result = await setupState()
     return { state: result.state, activation: result.state === 'ready' ? result.activation : null }
   })
   api.panels.handle('startAutomation', ({ revision }) => startAutomation(revision))
@@ -77,7 +79,7 @@ export default function activate(api: OrcaWorkerApi) {
     if (write) busy = true
     try {
       if (!current || request.path === '/api' || write) {
-        const state = await check()
+        const state = await setupState()
         current = state.state === 'ready' ? state : undefined
       }
       if (!current) return { status: 428, text: 'Setup required' }
@@ -102,7 +104,7 @@ export default function activate(api: OrcaWorkerApi) {
     if (opening) return 'Another workspace is opening.'
     opening = true
     try {
-      return await open(api, action, check, prepareDesk, trackers)
+      return await open(api, action, setupState, prepareDesk, trackers)
     } finally {
       opening = false
     }

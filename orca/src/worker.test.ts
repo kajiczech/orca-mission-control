@@ -81,18 +81,18 @@ test('an incomplete list never starts a duplicate desk after the title changes',
 
 test('repository links open in Orca and reject unexpected origins and schemes', async () => {
   const calls: string[][] = []
-  const call = async (...args: string[]) => {
-    calls.push(args)
-  }
+  const call = async (...args: string[]) => { calls.push(args) }
+  const link = { workspace: '/home', dashboardPort: 8765, trackers: [] }
   const base = 'https://github.com/example/shop/'
   for (const url of [
     'file:///tmp/test',
     'javascript:alert(1)',
     'https://github.com.invalid/example/shop/pull/12',
+    'http://localhost:8765/',
   ])
-    await assert.rejects(showLink('/home', url, call))
+    await assert.rejects(showLink({ ...link, url }, call))
   for (const suffix of ['pull/12', 'commit/123abcd', 'actions/runs/42'])
-    await showLink('/home', base + suffix, call)
+    await showLink({ ...link, url: base + suffix }, call)
   assert.equal(calls.length, 3)
 })
 
@@ -104,10 +104,11 @@ test('a custom tracker opens on its own host only', async () => {
     docs: { tracker: {} }, api: { tracker: null }, old: { tracker: { issue_url: 'not a url' } },
   } })
   assert.deepEqual(hosts, ['acme.atlassian.net'])
-  await showLink('/home', 'https://acme.atlassian.net/browse/SHOP-1', call, 8765, hosts)
+  const link = { workspace: '/home', dashboardPort: 8765, trackers: hosts }
+  await showLink({ ...link, url: 'https://acme.atlassian.net/browse/SHOP-1' }, call)
   for (const url of ['http://acme.atlassian.net/browse/SHOP-1', 'https://other.atlassian.net/browse/SHOP-1',
     'https://user:pass@acme.atlassian.net/browse/SHOP-1'])
-    await assert.rejects(showLink('/home', url, call, 8765, hosts))
+    await assert.rejects(showLink({ ...link, url }, call))
   assert.equal(calls.length, 1)
 })
 

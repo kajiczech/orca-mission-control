@@ -12,6 +12,8 @@ document.addEventListener('click', event => {
   if (!agent) return
   event.preventDefault()
   fetch(agent.getAttribute('href'), {method: 'POST', headers: {'X-Mission-Control': 'agent'}})
+    .then(async response => { if (!response.ok) alert(await response.text()) })
+    .catch(() => alert('Mission Control does not answer. Check that the dashboard runs.'))
 })
 
 // Keep the original code block readable if a diagram cannot be rendered.

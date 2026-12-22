@@ -2077,8 +2077,10 @@ function renderMarkdown(text) {
 }
 
 // ../bin/ui/dashboard.js
+var words = (id) => String(id || "").replace(/_/g, " ").toLowerCase();
 var linkTarget = (value) => allowedUrl(value) ? esc(value) : "#";
 function start({ fetch, confirm, alert, localStorage, location, interval, shotAttribute }) {
+  let lastData, pageVersion;
   let PHASES = [], DRIVERS = {};
   let REPOS = {}, DEFAULT_REPO = null;
   const ghBase = (repo) => `https://github.com/${(REPOS[repo || DEFAULT_REPO] || {}).github || ""}`;
@@ -2157,7 +2159,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     SHIP_CHECK: "release",
     DONE: "done"
   };
-  const stepLabel = (id) => STEP_LABEL[id] || id.replace(/_/g, " ").toLowerCase();
+  const stepLabel = (id) => STEP_LABEL[id] || words(id);
   function stageIndex(name) {
     const at = PHASES.indexOf(name);
     for (let i = at; i >= 0; i--) {
@@ -2204,15 +2206,15 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
       const gstate = cur < 0 ? "todo" : last < cur ? "done" : first <= cur ? "now" : "todo";
       return `<div class="dg ${gstate}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
     }).join("");
-    const detail = String(item.Phase || "").replace(/_/g, " ").toLowerCase();
-    const caption = phase.side === "QUEUED" || detail === phase.phase?.replace(/_/g, " ").toLowerCase() ? "" : detail;
+    const detail = words(item.Phase);
+    const caption = phase.side === "QUEUED" || detail === words(phase.phase) ? "" : detail;
     return `<div class="dstep">${groups}</div>${caption ? `<div class="now-cap">${esc(caption.slice(0, 90))}</div>` : ""}`;
   }
   function phasePill(text, phase) {
     if (phase.side === "QUEUED") return '<span class="pill p-mute">queued</span>';
     if (phase.side === "PAUSED") return '<span class="pill p-mute">paused</span>';
-    if (phase.side) return `<span class="pill p-warn">${esc(phase.side.replace("_", " ").toLowerCase())}</span>`;
-    if (phase.phase) return `<span class="pill sp">${esc(phase.phase.replace("_", " ").toLowerCase())}</span>`;
+    if (phase.side) return `<span class="pill p-warn">${esc(words(phase.side))}</span>`;
+    if (phase.phase) return `<span class="pill sp">${esc(words(phase.phase))}</span>`;
     return `<span class="pill p-mute">${esc(String(text).slice(0, 30) || "\u2014")}</span>`;
   }
   function prPills(pr) {
@@ -2220,14 +2222,14 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     out.push(pr.state === "MERGED" ? '<span class="pill p-ok">merged</span>' : pr.state === "CLOSED" ? '<span class="pill p-bad">closed</span>' : '<span class="pill p-info">open</span>');
     if (pr.isInMergeQueue) out.push(`<span class="pill p-accent">merge queue \xB7 ${esc((pr.queue || "").toLowerCase())}</span>`);
     const rd = pr.reviewDecision;
-    if (rd) out.push(`<span class="pill ${rd === "APPROVED" ? "p-ok" : rd === "CHANGES_REQUESTED" ? "p-warn" : "p-mute"}">review: ${esc(rd.replace("_", " ").toLowerCase())}</span>`);
+    if (rd) out.push(`<span class="pill ${rd === "APPROVED" ? "p-ok" : rd === "CHANGES_REQUESTED" ? "p-warn" : "p-mute"}">review: ${esc(words(rd))}</span>`);
     const ck = pr.checks;
     if (ck) out.push(`<span class="pill ${ck === "SUCCESS" ? "p-ok" : ck === "FAILURE" || ck === "ERROR" ? "p-bad" : "p-info"}">checks: ${esc(ck.toLowerCase())}</span>`);
     return out.join("");
   }
   function issuePill(state) {
     const cls = { IN_REVIEW: "p-info", IN_PROGRESS: "p-accent", DONE: "p-ok" }[state] || "p-mute";
-    return `<span class="pill ${cls}">${esc(String(state).replace(/_/g, " ").toLowerCase())}</span>`;
+    return `<span class="pill ${cls}">${esc(words(state))}</span>`;
   }
   document.addEventListener("input", (e) => {
     if (e.target.matches(".resolve input")) {
@@ -2330,7 +2332,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   function humanTestLinks(p, it) {
     const h = it._human;
     if (!h) return "";
-    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ""))} is not running \u2014 the brain is restarting it</span>` : "";
+    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ""))} is not running \u2014 the dispatcher is restarting it</span>` : "";
     const test = h.url && h.up !== false ? `<a class="testbtn" href="/testtab?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}" target="_blank">\u25B6 Test here: ${esc(h.url.replace(/^https?:\/\//, ""))} \u2197</a>` : "";
     const steps = /^review-\d+$/.test(it.Item) ? "" : `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + h.file)}" target="_blank">Test steps \u2197</a>`;
     const sims = (h.simulators || []).map((dev) => `<a class="pill sp" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">\u{1F4F1} ${esc(dev)} \u2197</a>`).join("");
@@ -2360,7 +2362,9 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     body: body && JSON.stringify(body),
     headers: { "Content-Type": "application/json", "X-Mission-Control": path.slice(1).split("?")[0] }
   });
-  const redraw = () => keepTyping(() => renderView(window.lastData));
+  const redraw = () => {
+    if (lastData) keepTyping(() => renderView(lastData));
+  };
   const results = /* @__PURE__ */ new Map();
   async function perform(key, pending, path, body) {
     if (results.get(key)?.busy) return;
@@ -2389,7 +2393,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
   const sending = /* @__PURE__ */ new Set(), replyErrors = /* @__PURE__ */ new Map();
   function replyState(box) {
     const field = box.querySelector("input"), busy = sending.has(box.dataset.need);
-    field.disabled = busy || !!(window.lastData.dry || window.lastData.syncing);
+    field.disabled = busy || !!(lastData.dry || lastData.syncing);
     const changed = !!box.dataset.changed;
     box.querySelector(".respond").disabled = field.disabled || changed || !field.value.trim();
     const status = box.querySelector(".rstate"), error = replyErrors.get(box.dataset.need);
@@ -2556,7 +2560,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     const schema = prs.filter((p) => p.schema);
     if (schema.length) out.push(`API schema changes in ${schema.map((p) => "#" + (p.number || p.sha.slice(0, 10))).join(", ")}: release the other apps after this`);
     const first = [...new Set(prs.flatMap((p) => p.deploy_first || []))];
-    const firstApp = (window.lastData.releases || []).find((x) => x.repo === app.repo && x.deploy_first);
+    const firstApp = (lastData.releases || []).find((x) => x.repo === app.repo && x.deploy_first);
     if (first.length) out.push(`Release ${firstApp ? firstApp.name : "the deploy-first app"} first: this build needs the API schema change of ${first.map((n) => "#" + n).join(", ")}, which is not live yet`);
     return out;
   }
@@ -2604,7 +2608,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
           <div class="acts">${h.can_rerun ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get("rollback:" + aid(a))?.busy ? "disabled" : ""}>Rollback</button>` : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join("") || '<div class="m">No earlier successful production deploy found.</div>'}
         <div class="latest">${resultState("rollback:" + aid(a))}</div></div>`).join("");
   }
-  const relApp = (id) => (window.lastData.releases || []).find((a) => aid(a) === id);
+  const relApp = (id) => (lastData.releases || []).find((a) => aid(a) === id);
   function shipList(prs) {
     return prs.map((p) => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join("\n") || "  (no PR under the app paths; the run ships other changes)";
   }
@@ -2685,12 +2689,20 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     for (const { target, contentRect } of entries)
       if (contentRect.width && target.isConnected) fitReviewShots(target.nextElementSibling);
   });
-  function reviewShots(rev, it) {
-    return (it._shots || []).map((f) => {
-      const u = "/shot?f=" + encodeURIComponent(rev.id + "/screenshots/" + it.Item + "/" + f);
-      const cap = f.split("/").pop().replace(/\.\w+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " ");
-      return `<a href="${u}" data-cap="${esc(cap)}"><img loading="lazy" ${shotAttribute}="${u}" alt="${esc(cap)}"><span>${esc(cap)}</span></a>`;
+  function shotTiles(project, item) {
+    return (item._shots || []).map((file) => {
+      const url = "/shot?f=" + encodeURIComponent(`${project.id}/screenshots/${item.Item}/${file}`);
+      const caption = esc(file.split("/").pop().replace(/\.\w+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " "));
+      return `<a href="${url}" data-cap="${caption}"><img loading="lazy" ${shotAttribute}="${url}" alt="${caption}"><span>${caption}</span></a>`;
     }).join("");
+  }
+  function shotHeading(item) {
+    return [
+      "Screenshots",
+      item._shots.length,
+      item._shot_run && esc(item._shot_run.replace("run-", "run ")),
+      item._shot_pending && "a new run is being taken"
+    ].filter(Boolean).join(" \xB7 ");
   }
   function reviewGuide(r) {
     if (!r.guide) return '<p class="muted">The short summary of the PR comes in a minute.</p>';
@@ -2720,7 +2732,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     if (/PREPAR|QUEUED|SETUP|START/.test(t)) return "preparing";
     if (/DONE/.test(t)) return "done";
     if (/APPROVED/.test(t)) return "";
-    return t.toLowerCase().replace(/_/g, " ");
+    return words(t);
   }
   function sinceVerdict(guide) {
     const m = String(guide || "").match(/^Recheck:\s*(.+)$/m);
@@ -2740,7 +2752,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       const r = it._review || {}, n = r.number || String(it.PR || "").match(/\d+/)?.[0] || "";
       const ph = String(it.Phase || "").match(/[A-Z_]{4,}/)?.[0] || it.Phase || "";
       const url = prUrl(n, rev.repo), sent = results.get(approveKey(n, r.head)), approved = r.approved || sent?.ok;
-      const shots = reviewShots(rev, it);
+      const shots = shotTiles(rev, it);
       const files = (r.files || []).map((f) => `<div><a href="${url}/files" target="_blank">${esc(f.path)}</a> <span class="add">+${f.add}</span> <span class="del">-${f.del}</span></div>`).join("");
       const det = (k, title, body) => `<details data-k="${n}-${k}" ${open.has(n + "-" + k) || k === "shots" && !closed.has(n + "-" + k) ? "open" : ""}><summary>${title}</summary>${body}</details>`;
       const expanded = open.has(n + "-all") || (!r.approved || r.since) && !closed.has(n + "-all");
@@ -2749,8 +2761,8 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
           <div class="m">${esc(r.author || "")} \xB7 ${esc(it.Issues || "")} \xB7 ${esc(r.branch || "")} \xB7 +${r.additions ?? "?"} \u2212${r.deletions ?? "?"} in ${(r.files || []).length} files \xB7 ${esc(it.Ports || "")}</div></div>
           ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? "p-ok" : "p-warn"}">${esc(reviewStatus(it.Phase))}</span>` : ""}</div></summary>
         <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it) : ""}
-          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} \u2197</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed \u2197</a>${orcaLink(it._path)}${talkLinks(window.lastData, rev, it)}</div>
-        ${shots ? det("shots", `Screenshots \xB7 ${(it._shots || []).length}${it._shot_run ? ` \xB7 ${esc(it._shot_run.replace("run-", "run "))}` : ""}${it._shot_pending ? " \xB7 a new run is being taken" : ""}`, `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + "-shots")}"></button>`) : it._shot_pending ? '<p class="muted">Screenshots are being taken\u2026</p>' : ""}
+          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} \u2197</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed \u2197</a>${orcaLink(it._path)}${talkLinks(lastData, rev, it)}</div>
+        ${shots ? det("shots", shotHeading(it), `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + "-shots")}"></button>`) : it._shot_pending ? '<p class="muted">Screenshots are being taken\u2026</p>' : ""}
         ${r.since ? `<div class="since"><b>Changed since your approval</b> \xB7 <a href="${linkTarget(r.since.url)}" target="_blank">diff since approval \u2197</a>${sinceVerdict(r.guide)}
           <div class="files">${r.since.commits.map((c) => `<div>${esc(c.sha)} ${c.merge ? '<span class="m">merged the base branch into the branch (no own change)</span>' : esc(c.title)} <span class="m">${esc(c.author || "")}</span></div>`).join("")}</div>
           <div class="files m">${r.since.files.map((f) => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join("<br>")}</div></div>` : ""}
@@ -2773,7 +2785,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     if (!a) return;
     e.preventDefault();
     localStorage.setItem("view", a.dataset.view);
-    if (window.lastData) redraw();
+    redraw();
   });
   const NEED_LABEL = { phase: "", deploy: "deploy approval", deploy_failed: "deploy failed", ask: "Decision", watchdog: "watchdog" };
   function needLink(link2) {
@@ -2813,15 +2825,15 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     return `<div class="latest">${label} \xB7 ${esc(time)}${it._session.newer ? " \xB7 Newer than board update" : ""}</div>`;
   }
   function taskTitle(project, item) {
-    const keys = String(item.Issues || "").match(/[A-Z]+-\d+/g) || [];
-    const issue = project.issues?.find((i) => keys.includes(i.identifier || i.key));
+    const keys = boardKeys(project, item);
+    const issue = project.issues?.find((i) => keys.includes(i.key));
     const number = String(item.PR || "").match(/#(\d+)/)?.[1];
     const pr = project.prs.find((p) => String(p.number) === number);
     return readableTitle(issue?.title || item._review?.title || pr?.title || item.Item.replace(/[-_]+/g, " "));
   }
   function needHtml(d, e) {
     const p = d.projects.find((x) => x.id === e.project), it = p && p.items.find((x) => x.Item === e.item);
-    const state = e.phase ? e.phase.replace(/_/g, " ").toLowerCase() : NEED_LABEL[e.kind];
+    const state = e.phase ? words(e.phase) : NEED_LABEL[e.kind];
     const head = `${e.project_name ? `<span class="pill p-mute">${esc(e.project_name)}</span> ` : ""}${e.item ? `<b>${esc(it ? taskTitle(p, it) : readableTitle(e.item.replace(/[-_]+/g, " ")))}</b> ` : ""}` + (state ? `<span class="pill ${e.kind === "deploy_failed" ? "p-bad" : "p-warn"}">${esc(state)}</span> ` : "") + (it ? prLinks(it.PR, p.repo) : "") + orcaLink(e.path);
     const line = (text, link2) => `<div class="nw">${linkify(text)} ${needLink(link2)}</div>`;
     const lines = line(e.text, e.link) + e.extra.map((x) => line(x.text, x.link)).join("");
@@ -2878,7 +2890,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
     const needs = d.needs || [];
     const cap = document.getElementById("cap");
     cap.style.display = d.usage && d.usage.cap ? "block" : "none";
-    if (d.usage && d.usage.cap) cap.textContent = `Usage cap: 5-hour window at ${d.usage.five_hour}% (cap at ${d.usage.cap_at}%). No new work starts until it drops below 80%.`;
+    if (d.usage && d.usage.cap) cap.textContent = `Usage cap: 5-hour window at ${d.usage.five_hour}% (cap at ${d.usage.cap_at}%). No new work starts until it drops.`;
     let agents = 0, prs = 0, items = 0;
     for (const p of d.projects) {
       agents += p.workers.filter((w) => !w.idle).length;
@@ -2947,11 +2959,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
           ${(it.ship_blockers || []).length ? `<div class="blockers" title="${esc((it.label_blockers || []).length ? "Not labelled: " + it.label_blockers.join("; ") : "")}"><b>Not queued yet:</b> ${it.ship_blockers.map(esc).join(" \xB7 ")}</div>` : ""}
           ${show.pr ? `<div class="sub"><h4>Pull request</h4>${prHtml}</div>` : ""}
           ${show.agents ? `<div class="sub"><h4>Agents</h4>${agentHtml}</div>` : ""}
-          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + "/" + it.Item)}" ${SHOTS_CLOSED.has(p.id + "/" + it.Item) ? "" : "open"}><summary><h4>Screenshots \xB7 ${it._shots.length}${it._shot_run ? ` \xB7 ${esc(it._shot_run.replace("run-", "run "))}` : ""}${it._shot_pending ? " \xB7 a new run is being taken" : ""}</h4></summary><div class="shots">${it._shots.map((f) => {
-          const u = "/shot?f=" + encodeURIComponent(p.id + "/screenshots/" + it.Item + "/" + f);
-          const cap2 = f.replace(/\.\w+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " ");
-          return `<a href="${u}" data-cap="${esc(cap2)}"><img loading="lazy" ${shotAttribute}="${u}" alt="${esc(cap2)}"><span>${esc(cap2)}</span></a>`;
-        }).join("")}</div></details>` : ""}
+          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + "/" + it.Item)}" ${SHOTS_CLOSED.has(p.id + "/" + it.Item) ? "" : "open"}><summary><h4>${shotHeading(it)}</h4></summary><div class="shots">${shotTiles(p, it)}</div></details>` : ""}
           ${show.plans ? `<div class="sub"><h4>Plans and reviews</h4><div class="plans">${(it._plans || []).map((f) => `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + "/plans/" + f)}" target="_blank">${esc(f.replace(String(it.Item) + "-", "").replace(/\.md$/, ""))} \u2197</a>`).join("")}</div></div>` : ""}
           ${show.tracker ? `<div class="sub"><h4>Issues</h4><div>${issueHtml}</div></div>` : ""}
           ${show.ws && ws ? `<div class="ws">workspace \xB7 ${esc(ws.slice(0, 60))}</div>` : ""}
@@ -2975,7 +2983,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
   }
   window.addEventListener("hashchange", () => {
     localStorage.setItem("project", decodeURIComponent(location.hash.slice(1)));
-    if (window.lastData) redraw();
+    redraw();
   });
   function fieldKey(f) {
     const box = f.closest("[data-need]");
@@ -3025,11 +3033,11 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       }
       if (!r.ok) throw Error("HTTP " + r.status);
       const d = await r.json();
-      if (window.pageVersion && d.version && d.version !== window.pageVersion && location.reload) {
+      if (pageVersion && d.version && d.version !== pageVersion && location.reload) {
         location.reload();
         return;
       }
-      window.pageVersion = window.pageVersion || d.version;
+      pageVersion ||= d.version;
       if (d.phase_table) {
         PHASES = d.phase_table.order;
         DRIVERS = Object.fromEntries(d.phase_table.steps.map((st) => [st.name, st.driver]));
@@ -3037,7 +3045,7 @@ ${h.warnings.map((w) => "  \u26A0 " + w).join("\n")}` : "");
       for (const key of answered) {
         if (!(d.needs || []).some((e) => needKey(e) === key)) answered.delete(key);
       }
-      window.lastData = d;
+      lastData = d;
       keepTyping(() => renderView(d));
       document.getElementById("err").style.display = "none";
       const now = Date.now() / 1e3;
