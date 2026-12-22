@@ -4,7 +4,7 @@ GitHub, boards).
 
 Usage: bin/dashboard [--port <port>]   then open http://127.0.0.1:<port> in an Orca tab of the home workspace.
 The port defaults to config.toml [home] dashboard_port.
-The page is bin/dashboard.html (fetches /api every 15 s). Binds to 127.0.0.1 only. Refreshes the data at most every 20 s.
+The page is bin/dashboard.html (fetches /api every 15 s). Binds to 127.0.0.1 only.
 Restarts itself in place when its code (this file, bin/lib) changes.
 """
 import base64
@@ -97,8 +97,9 @@ def rebuild_forever():
                 _loaded.set()
                 if '--stdio' in sys.argv:
                     panel.publish(fresh, _cache['at'])
-        except Exception as error:  # one bad source must not stop the refresh loop
-            print(time.strftime('%H:%M'), 'data rebuild failed:', error, flush=True)
+        except Exception:  # one bad source must not stop the refresh loop
+            print(time.strftime('%H:%M'), 'data rebuild failed:', file=sys.stderr)
+            traceback.print_exc()
         time.sleep(max(2, CACHE_S - (time.time() - started)))
 
 
@@ -126,42 +127,72 @@ def reload_on_change():
             proc.exec_self(os.path.realpath(__file__), sys.argv[1:])
 
 
-PLAN_PAGE = '''<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>{{TITLE}}</title><style>
-:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--code:#f4f4f7;--accent:#7c3aed}
-@media (prefers-color-scheme:dark){:root{--bg:#16161a;--fg:#ececf1;--muted:#9a9aa3;--line:#2c2c33;--code:#202027;--accent:#a78bfa}}
-body{background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,system-ui,sans-serif;max-width:860px;margin:0 auto;padding:24px 16px 64px}
-a{color:var(--accent)}h1,h2,h3{line-height:1.25}h2{border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:28px}
-code{background:var(--code);padding:1px 5px;border-radius:5px;font-size:13px}pre{background:var(--code);padding:12px;border-radius:10px;overflow:auto}
-pre code{padding:0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid var(--line);padding:5px 9px;vertical-align:top}
-blockquote{border-left:3px solid var(--accent);margin:0;padding-left:12px;color:var(--muted)}.file{color:var(--muted);font-size:12px}.mermaid{background:var(--code);border-radius:10px;padding:12px;margin:12px 0;overflow:auto;text-align:center}
-.agents{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}.agents a{font-size:13px;padding:4px 10px;border-radius:999px;background:var(--code);text-decoration:none}
-</style></head><body><div class=file>{{TITLE}} · <a href="/">back to the dashboard</a></div>{{AGENTS}}<div id=doc>{{MD}}</div>
-<script type="module" src="/ui/plan.js"></script>
-</body></html>'''
-
-
-def find_waiting(releases, key, run_id):
-    """The waiting run of an app the page shows (its latest run or a PR's run), or None."""
-    app = next((a for a in releases if a.get('key') == key), None)
-    if not app:
-        return None
+def find_waiting(app, run_id):
+    """The waiting run of an app that the page shows (its latest run or a PR's run), or None."""
     runs = [app.get('latest')] + [pr.get('run') for pr in app.get('prs', [])]
     return next((r for r in runs if r and r['run_id'] == run_id), None)
 
 
-def find_rollback(releases, key, run_id):
-    app = next((a for a in releases if a.get('key') == key), None)
-    return next((h for h in (app or {}).get('history', []) if h['run_id'] == run_id and h['can_rerun']), None)
+def find_rollback(app, run_id):
+    return next((h for h in app.get('history', []) if h['run_id'] == run_id and h['can_rerun']), None)
+
+
+def find_item(project, name):
+    """The board row that the page shows, or {}."""
+    return next((it for p in data()[0]['projects'] if p['id'] == project for it in p['items']
+                 if it.get('Item') == name), {})
+
+
+def plan_workers(project, name):
+    """Live agents of the item that owns the plan file: the longest item name that starts the file name."""
+    for p in data()[0]['projects']:
+        owners = [it['Item'] for it in p['items'] if p['id'] == project and it.get('Item')
+                  and (name == it['Item'] + '.md' or name.startswith(it['Item'] + '-'))]
+        if owners:
+            owner = max(owners, key=len)
+            return [w for w in p['workers'] if w.get('item') == owner and w.get('live') == 'live' and w.get('tab')]
+    return []
+
+
+def read_bytes(path):
+    with open(path, 'rb') as stream:
+        return stream.read()
+
+
+def deliver(resolve, text):
+    """True when an agent took the text, False when it certainly did not, None when Orca cannot say."""
+    try:
+        handle = resolve()
+    except orca.OrcaError:
+        return False
+    try:
+        orca.send(handle, text)
+        return True
+    except orca.Refused:
+        return False
+    except orca.OrcaError:
+        return None
+
+
+def send_answer(agent, text):
+    """Tell the item's agent and the dispatcher. {'agent' | 'dispatcher': the outcome of deliver}."""
+    outcomes = {}
+    if agent and agent != config.dispatcher_handle():
+        outcomes['agent'] = deliver(lambda: orca.agent_target(agent), text + ' Report to the dispatcher.')
+    routing = {True: ' (also sent to its agent)', None: ' Its agent may have this already: check before you route it.'}
+    route = routing.get(outcomes.get('agent', False), ' Route it to the right agent.')
+    outcomes['dispatcher'] = deliver(orca.dispatcher_target, f'{text}{route} Log it.')
+    return outcomes
 
 
 MAX_BODY = 64 * 1024
-
-
-SCRIPTS = frozenset(('/ui/start.js', '/ui/dashboard.js', '/ui/review-check.js', '/ui/markdown.js', '/ui/plan.js', '/ui/return.js',
+IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+               '.webp': 'image/webp'}
+SCRIPTS = frozenset(('/ui/start.js', '/ui/dashboard.js', '/ui/review-check.js', '/ui/markdown.js', '/ui/plan.js',
                      '/vendor/marked.js', '/vendor/mermaid.min.js'))
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data:; "
-       "connect-src 'self'; frame-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "connect-src 'self'; frame-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+       "frame-ancestors 'none'")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -170,34 +201,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         super().end_headers()
 
-    def local_host(self):
-        """Only a page of this machine may talk to the dashboard (a DNS-rebinding page sends its own Host)."""
-        host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
-        if host in ('127.0.0.1', 'localhost'):
-            return True
-        self.send_response(403)
-        self.end_headers()
-        return False
+    def log_message(self, *args):
+        pass
 
-    def clicked(self, action):
-        """A click on this dashboard: the custom header (a plain form post from another site cannot send it) and,
-        when the browser sends an Origin, this dashboard's own. Anything else gets 404."""
-        origin = self.headers.get('Origin') or ''
-        if self.headers.get('X-Mission-Control') == action and origin in ('', f"http://{self.headers.get('Host')}"):
-            return True
-        self.send_response(404)
+    # --- answers ---
+
+    def send(self, code, kind, body, **headers):
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        for name, value in headers.items():
+            self.send_header(name.replace('_', '-'), value)
         self.end_headers()
-        return False
+        self.wfile.write(body)
 
     def text(self, code, message):
-        self.send_response(code)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(message.encode())
+        self.send(code, 'text/plain; charset=utf-8', message.encode())
 
     def send_error(self, code, message=None, explain=None):
         """The page shows this text next to the button, so never send the standard HTML error page."""
         self.text(code, message or 'Request failed.')
+
+    # --- request checks ---
+
+    def local_host(self):
+        """Only a page of this machine may talk to the dashboard (a DNS-rebinding page sends its own Host)."""
+        return (self.headers.get('Host') or '').rsplit(':', 1)[0] in ('127.0.0.1', 'localhost')
+
+    def clicked(self, action):
+        """A click on this dashboard: the custom header (a plain form post from another site cannot send it) and,
+        when the browser sends an Origin, this dashboard's own."""
+        origin = self.headers.get('Origin') or ''
+        own = f"http://{self.headers.get('Host')}"
+        return self.headers.get('X-Mission-Control') == action and origin in ('', own)
+
+    def query(self, *names):
+        found = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        return [found.get(name, [''])[0] for name in names]
 
     def json_body(self):
         """The request's JSON object, or {} when it is missing, too large or not an object."""
@@ -213,61 +253,106 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return {}
         return body if isinstance(body, dict) else {}
 
+    # --- pages and data ---
+
     def do_GET(self):
         if not self.local_host():
-            return
-        if self.path.startswith('/shot?'):
-            self.show_shot()
-            return
-        if self.path.startswith('/plan?'):
-            self.show_plan()
-            return
+            return self.text(403, 'Refused.')
         route = self.path.split('?', 1)[0]
-        if route not in SCRIPTS and route not in ('/', '/api', '/index.html', '/dashboard.css'):
-            self.send_response(404)
-            self.end_headers()
-            return
+        if route in ('/shot', '/plan'):
+            return self.show_shot() if route == '/shot' else self.show_plan()
         if route == '/api':
-            try:
-                payload, at = data()
-            except TimeoutError:
-                self.send_error(503, 'Dashboard is still starting')
-                return
-            assets = ['/dashboard.html', '/dashboard.css', *SCRIPTS]
-            version = max(os.stat(f'{config.PLUGIN}/bin{asset}').st_mtime_ns for asset in assets) // 1_000_000
-            response = {**payload, 'at': at, 'version': version}
-            if payload.get('areas', {}).get('team_reviews') == 'on':
-                response['review_check'] = review_intake.current_status()
-            body, kind = json.dumps(response).encode(), 'application/json'
+            return self.show_data()
+        if route in SCRIPTS:
+            name, kind = route[1:], 'text/javascript; charset=utf-8'
+        elif route == '/dashboard.css':
+            name, kind = 'dashboard.css', 'text/css'
+        elif route in ('/', '/index.html'):
+            name, kind = 'dashboard.html', 'text/html; charset=utf-8'
         else:
-            if route in SCRIPTS:
-                name, kind = route[1:], 'text/javascript; charset=utf-8'
-            elif route == '/dashboard.css':
-                name, kind = 'dashboard.css', 'text/css'
-            else:
-                name, kind = 'dashboard.html', 'text/html; charset=utf-8'
-            with open(f'{config.PLUGIN}/bin/{name}', 'rb') as asset:
-                body = asset.read()
-        self.send_response(200)
-        self.send_header('X-Mission-Control-Home', config.dashboard_id())
-        self.send_header('Content-Type', kind)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+            return self.text(404, 'Not found.')
+        self.send(200, kind, read_bytes(f'{config.PLUGIN}/bin/{name}'), X_Mission_Control_Home=config.dashboard_id())
+
+    def show_data(self):
+        try:
+            payload, at = data()
+        except TimeoutError:
+            return self.text(503, 'Dashboard is still starting')
+        assets = ['/dashboard.html', '/dashboard.css', *SCRIPTS]
+        version = max(os.stat(f'{config.PLUGIN}/bin{asset}').st_mtime_ns for asset in assets) // 1_000_000
+        response = {**payload, 'at': at, 'version': version}
+        if payload.get('areas', {}).get('team_reviews') == 'on':
+            response['review_check'] = review_intake.current_status()
+        self.send(200, 'application/json', json.dumps(response).encode(),
+                  X_Mission_Control_Home=config.dashboard_id())
+
+    def project_file(self, pattern):
+        """The real path of ?f=<project>/<file> when it matches the pattern inside that project, else None."""
+        [name] = self.query('f')
+        path = os.path.realpath(os.path.join(HOME, 'projects', name))
+        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/' + pattern, path)
+        return path if allowed and os.path.isfile(path) else None
+
+    def show_shot(self):
+        path = self.project_file(r'screenshots/.+')
+        kind = IMAGE_TYPES.get(os.path.splitext(path or '')[1].lower())
+        if not kind:
+            return self.text(404, 'No such screenshot.')
+        self.send(200, kind, read_bytes(path), Cache_Control='max-age=60')
+
+    def show_plan(self):
+        path = self.project_file(r'plans/[^/]+\.md')
+        if not path:
+            return self.text(404, 'No such plan.')
+        self.render_plan(path, read_bytes(path).decode())
+
+    def render_plan(self, path, text):
+        project = os.path.basename(os.path.dirname(os.path.dirname(path)))
+        name = os.path.basename(path)
+        links = ''.join(f'<a href="/agent?terminal={urllib.parse.quote(w["tab"])}" target="_blank">'
+                        f'Talk to {html.escape(w["title"])} ↗</a>' for w in plan_workers(project, name))
+        page = read_bytes(f'{config.PLUGIN}/bin/plan.html').decode()
+        # The plan text comes last: it may contain the other markers.
+        for marker, value in (('{{TITLE}}', html.escape(name)),
+                              ('{{AGENTS}}', f'<div class="agents">{links}</div>' if links else ''),
+                              ('{{MD}}', html.escape(text))):
+            page = page.replace(marker, value)
+        self.send(200, 'text/html; charset=utf-8', page.encode())
+
+    # --- clicks ---
+
+    def do_POST(self):
+        if not self.local_host():
+            return self.text(403, 'Refused.')
+        if config.dry():
+            return self.text(403, 'Refused: Mission Control runs as a dry run (MC_DRY=1). Nothing was changed.')
+        route = self.path.split('?', 1)[0]
+        action = {'/open': self.open_workspace, '/agent': self.open_agent, '/testtab': self.open_test_tab,
+                  '/sim': self.open_simulator, '/respond': self.answer_need, '/resolve': self.answer_need,
+                  '/release': self.release_action, '/rollback': self.release_action, '/approve': self.approve_review,
+                  '/freeports': self.free_ports, '/check-reviews': self.check_reviews}.get(route)
+        if not action or not self.clicked(route[1:]):
+            return self.text(404, 'Not found.')
+        try:
+            build.ensure()
+        except (build.BuildError, OSError, ValueError):
+            return self.text(503, 'Cannot validate the playbook. Run mc-build before retrying.')
+        action()
+
+    def reply(self, ok, failure):
+        self.text(200 if ok else 404, 'Opened in Orca.' if ok else failure)
 
     def open_workspace(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        path = (query.get('path') or [''])[0]
+        failure = 'Unknown or unavailable workspace.'
+        [path] = self.query('path')
         if path not in known_workspaces():
-            return self.reply(False, b'Unknown or unavailable workspace.')
+            return self.reply(False, failure)
         url = next((preview_url(it) for p in data()[0]['projects'] for it in p['items']
                     if it.get('_path') == path and preview_url(it)), None)
-        ok = open_preview(path, url) if url else focus_workspace(path)
-        self.reply(ok, b'Unknown or unavailable workspace.')
+        self.reply(open_preview(path, url) if url else focus_workspace(path), failure)
 
     def open_agent(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        handle = (query.get('terminal') or [''])[0]
+        [handle] = self.query('terminal')
         payload = data()[0]
         workers = [w for p in payload['projects'] for w in p['workers'] if w.get('tab') == handle]
         if handle and handle == payload.get('dispatcher'):
@@ -278,198 +363,101 @@ class Handler(http.server.BaseHTTPRequestHandler):
             shown = path in known_workspaces() and focus_workspace(path)
             # A chat agent has no terminal to switch to. Its workspace opens on the chat.
             ok = orca_ok('terminal', 'switch', '--terminal', handle) if handle.startswith('term_') else shown
-        self.reply(ok, b'That agent is not running any more.')
+        self.reply(ok, 'That agent is not running any more.')
 
     def open_test_tab(self):
         """Open the human-test page as a browser tab in the item's Orca workspace."""
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        project, name = (query.get('p') or [''])[0], (query.get('item') or [''])[0]
-        item = next((it for p in data()[0]['projects'] if p['id'] == project for it in p['items']
-                     if it.get('Item') == name), None)
-        url, path = preview_url(item or {}), (item or {}).get('_path')
+        item = find_item(*self.query('p', 'item'))
+        url, path = preview_url(item), item.get('_path')
         ok = bool(url and path in known_workspaces() and open_preview(path, url))
-        self.reply(ok, b'No human-test page for this item, or its workspace is gone.')
+        self.reply(ok, 'No human-test page for this item, or its workspace is gone.')
 
     def open_simulator(self):
         """Show a simulator the item's guide names (a `Simulator:` line) in the item's Orca workspace."""
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        project, name, device = (query.get(k, [''])[0] for k in ('p', 'item', 'device'))
-        item = next((it for p in data()[0]['projects'] if p['id'] == project for it in p['items']
-                     if it.get('Item') == name), None)
-        human = (item or {}).get('_human') or {}
-        path = (item or {}).get('_path')
-        ok = bool(device in human.get('simulators', []) and path in known_workspaces())
+        project, name, device = self.query('p', 'item', 'device')
+        item = find_item(project, name)
+        path = item.get('_path')
+        ok = device in (item.get('_human') or {}).get('simulators', []) and path in known_workspaces()
         if ok:
             focus_workspace(path)
             ok = orca_ok('emulator', 'attach', device, '--worktree', f'path:{path}', '--focus', timeout=90)
-        self.reply(ok, b'This simulator is not listed for the item, or its workspace is gone.')
+        self.reply(ok, 'This simulator is not listed for the item, or its workspace is gone.')
 
-    def cors(self):
-        # bin/pr-shots runs in the github.com tab and fetches screenshots from here to attach them to a PR comment.
-        if self.headers.get('Origin') == 'https://github.com':
-            self.send_header('Access-Control-Allow-Origin', 'https://github.com')
-            self.send_header('Access-Control-Allow-Private-Network', 'true')
-
-    def do_POST(self):
-        if not self.local_host():
-            return
-        if config.dry():
-            self.send_response(403)
-            self.send_header('Content-Type', 'text/plain; charset=utf-8')
-            self.end_headers()
-            self.wfile.write(b'Refused: Mission Control runs as a dry run (MC_DRY=1). Nothing was changed.')
-            return
-        route, query, _ = self.path.partition('?')
-        if not self.clicked(route.removeprefix('/')):
-            return
+    def check_reviews(self):
         try:
-            build.ensure()
-        except (build.BuildError, OSError, ValueError):
-            self.send_error(503, 'Cannot validate the playbook. Run mc-build before retrying.')
-            return
-        navigation = {'/open': self.open_workspace, '/agent': self.open_agent,
-                      '/testtab': self.open_test_tab, '/sim': self.open_simulator}
-        if query and route in navigation:
-            navigation[route]()
-            return
-        if self.path in ('/resolve', '/respond'):
-            return self.answer_need(self.path[1:])
-        if self.path in ('/release', '/rollback'):
-            return self.release_action(self.path[1:])
-        if self.path == '/freeports':
-            return self.free_ports()
-        if self.path == '/check-reviews':
-            try:
-                code, message = review_intake.request_check()
-            except (OSError, UnicodeError, config.ConfigError):
-                code, message = 503, 'Cannot check reviews. Check the home folder and configuration.'
-            self.send_response(code)
-            self.send_header('Content-Type', 'text/plain; charset=utf-8')
-            self.end_headers()
-            self.wfile.write(message.encode())
-            return
-        # Approve a teammate's PR as the owner. Only from the review page button, only for a REVIEWS item.
-        match = re.fullmatch(r'/approve\?item=review-(\d+)', self.path)
+            self.text(*review_intake.request_check())
+        except (OSError, UnicodeError, config.ConfigError):
+            self.text(503, 'Cannot check reviews. Check the home folder and configuration.')
+
+    def approve_review(self):
+        """Approve a teammate's PR as the owner. Only from the review page button, only for a REVIEWS item."""
+        [name] = self.query('item')
+        match = re.fullmatch(r'review-(\d+)', name)
         reviews = next((p for p in projects.all_projects() if p.id == 'REVIEWS'), None)
         if not match or not reviews:
-            self.send_response(404)
-            self.end_headers()
-            return
-        body = self.json_body()
-        item = 'review-' + match.group(1)
-        rows = [it for p in data()[0]['projects'] if p['id'] == 'REVIEWS'
-                for it in p['items'] if it.get('Item') == item and not it.get('Phase', '').startswith('DONE')]
-        review = rows[0].get('_review') or {} if len(rows) == 1 else {}
+            return self.text(404, 'Not found.')
+        number, body = match.group(1), self.json_body()
+        item = find_item('REVIEWS', name)
+        review = item.get('_review') or {}
         head = review.get('head')
-        if not head or head != body.get('head') or review.get('approved') or review.get('state') != 'OPEN':
-            self.send_error(409, 'Review changed. Refresh and check it again.')
-            return
+        if (not head or head != body.get('head') or review.get('approved') or review.get('state') != 'OPEN'
+                or item.get('Phase', '').startswith('DONE')):
+            return self.text(409, 'Review changed. Refresh and check it again.')
         note = str(body.get('note') or '').strip()
-        repo = reviews.repo.github
         # Pin the submitted review to the displayed commit, even if the author just pushed.
-        result = proc.run(['gh', 'api', '-X', 'POST', f'repos/{repo}/pulls/{match.group(1)}/reviews',
+        result = proc.run(['gh', 'api', '-X', 'POST', f'repos/{reviews.repo.github}/pulls/{number}/reviews',
                            '-f', 'event=APPROVE', '-f', f'commit_id={head}']
                           + (['-f', f'body={note}'] if note else []), timeout=60)
-        ok = result.returncode == 0
+        error = '' if result.returncode == 0 else result.stderr.strip() or f'exit {result.returncode}'
         with open(f'{config.PROJECTS}/REVIEWS/board.md', 'a') as board:
-            board.write(f"- {time.strftime('%Y-%m-%d %H:%M')} the owner approved PR #{match.group(1)} from the review page"
-                        f"{' with a comment' if note else ''}{'' if ok else ' (FAILED: ' + result.stderr.strip()[:120] + ')'}.\n")
-        if ok:
-            # Approval ends the review: the dispatcher stops its stack and frees the port slot.
-            # The autopilot stops the review worker and its stack on its next tick; the dispatcher only needs to know.
-            handle = config.dispatcher_handle()
-            if handle:
-                orca_ok('terminal', 'send', '--terminal', handle, '--text',
-                        f'Dashboard: the owner APPROVED PR #{match.group(1)} on GitHub. The autopilot stops its worker and stack; '
-                        f'keep the workspace, guide and screenshots until the PR is merged (REVIEWS step 5).', '--enter')
-        self.send_response(200 if ok else 500)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(('Approved on GitHub ✓' if ok else 'Failed: ' + result.stderr.strip()[:300]).encode())
+            board.write(f"- {time.strftime('%Y-%m-%d %H:%M')} the owner approved PR #{number} from the review page"
+                        f"{' with a comment' if note else ''}{f' (FAILED: {error[:120]})' if error else ''}.\n")
+        if error:
+            return self.text(500, f'Failed: {error[:300]}')
+        told = deliver(orca.dispatcher_target, f'Dashboard: the owner APPROVED PR #{number} on GitHub. The autopilot '
+                       'stops its worker and stack; keep the workspace, guide and screenshots until the PR is merged '
+                       '(REVIEWS step 5).')
+        self.text(200, 'Approved on GitHub ✓' + ('' if told else ' The dispatcher could not be told.'))
 
     def free_ports(self):
-        """Stop the STALE dev servers (bin/cleanup --ports --apply). Only from the dashboard button."""
-        out = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=90).stdout
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(out.encode())
+        """Stop the STALE dev servers (bin/cleanup --ports --apply)."""
+        result = proc.run([f'{config.PLUGIN}/bin/cleanup', '--ports', '--apply'], timeout=90)
+        if result.returncode != 0:
+            return self.text(500, f'Cleanup failed: {result.stderr.strip()[-300:]}')
+        self.text(200, result.stdout)
 
-    def answer_need(self, action):
+    def answer_need(self):
         """A reply hands work back after delivery. Only explicit resolution claims it is done."""
+        closing = self.path == '/resolve'
         body = self.json_body()
         note, project = (str(body.get(k) or '').strip()[:1500] for k in ('note', 'project'))
-        ids = [str(i)[:300] for i in (body.get('ids') or []) if i][:20]
-        closing = action == 'resolve'
-        payload = data()[0]
-        current = next((e for e in payload.get('needs', [])
-                        if e.get('ids') == ids and (e.get('project') or '') == project), None)
-        if not ids or not current or not current.get('revision') or body.get('revision') != current['revision']:
-            self.send_error(409, 'Request changed or closed.')
-            return
-        agent = current.get('agent') or ''
-        line = ((current['item'] + ': ' if current.get('item') else '') + current['text'])[:1500]
+        ids = body.get('ids')
+        need = next((n for n in data()[0].get('needs', [])
+                     if n.get('ids') == ids and (n.get('project') or '') == project), None)
+        if not need or not need.get('revision') or body.get('revision') != need['revision']:
+            return self.text(409, 'Request changed or closed.')
         if not closing and not note:
-            self.send_error(400, 'A reply requires a note.')
-            return
-        dispatcher = config.dispatcher_handle() or ''
-        known = {w.get('tab') for p in payload.get('projects', []) for w in p.get('workers', [])}
+            return self.text(400, 'A reply requires a note.')
+        line = ((need['item'] + ': ' if need.get('item') else '') + need['text'])[:1500]
         if closing:
             text = f'The owner (dashboard) RESOLVED this: "{line}".' + (f' Owner note: {note}' if note else ' No note.')
         else:
             text = (f'The owner replied to "{line}": {note}\n'
                     'Act on this reply. The current request is answered. This alone grants no approval. '
                     'Create a new request with a fresh ID when you need the owner again.')
-        sent = []
-        if agent and agent in known and agent != dispatcher and orca_ok(
-                'terminal', 'send', '--terminal', agent, '--text', text + ' Report to the brain.', '--enter'):
-            sent.append('agent')
-        routing = ' (also sent to its agent)' if sent else ' Route it to the right agent.'
-        if dispatcher and orca_ok('terminal', 'send', '--terminal', dispatcher, '--text', text + routing + ' Log it.', '--enter'):
-            sent.append('dispatcher')
+        outcomes = send_answer(need.get('agent') or '', text)
+        sent = [name for name, delivered in outcomes.items() if delivered]
         # An explicit resolution without a note is a local action. Never discard an undelivered note.
-        recorded = (not note or bool(sent)) and self.record_resolved(project, ids, note, action)
-        if recorded:
-            with _lock:
-                _closed_since_refresh.add((project, tuple(ids)))
-                remove_closed(_cache['data'])
+        if note and not sent:
+            if None in outcomes.values():
+                return self.text(503, 'Could not confirm delivery. Check the agent before you send it again.')
+            return self.text(409, 'Not sent: no agent or dispatcher can take a message now.')
+        self.record_resolved(project, ids, note, self.path[1:])
+        with _lock:
+            _closed_since_refresh.add((project, tuple(ids)))
+            remove_closed(_cache['data'])
         result = 'Sent to ' + ' and '.join(sent) if sent else 'No agent or dispatcher reached.'
-        if closing and recorded:
-            result = 'Marked resolved. ' + result
-        self.send_response(200 if recorded else 503)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(result.encode())
-
-    def release_action(self, action):
-        """Approve a waiting deploy (/release) or re-run an old one (/rollback) that the Releases tab shows."""
-        try:
-            body = self.json_body()
-            key, run_id, repo = str(body.get('app')), int(body.get('run_id')), str(body.get('repo') or '')
-        except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
-            self.send_error(400, 'Invalid release request.')
-            return
-        shown = [a for a in data()[0].get('releases') or [] if a.get('repo') == repo]
-        app = next((a for a in shown if a.get('key') == key), None)
-        if not app or app.get('error') or not app.get('revision') or body.get('revision') != app['revision']:
-            self.send_error(409, 'Deployment changed. Refresh and check it again.')
-            return
-        try:
-            if action == 'release':
-                ok = bool(find_waiting(shown, key, run_id))
-                result = areas.call('releases', 'approve', key, run_id, repo_id=repo) if ok else None
-            else:
-                target = find_rollback(shown, key, run_id)
-                ok = bool(target)
-                result = areas.call('releases', 'rerun', key, run_id, target['job_id'], repo_id=repo) if ok else None
-            ok, message = (result['ok'], result['message']) if result else (False, 'This run is not shown on the page.')
-        except (proc.CommandFailed, areas.AreaUnavailable, config.ConfigError) as error:
-            ok, message = False, f'Refused or failed: {error}'
-        print(time.strftime('%H:%M'), action, repo, key, run_id, 'ok' if ok else 'failed', message, flush=True)
-        self.send_response(200 if ok else 409)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(message.encode())
+        self.text(200, ('Marked resolved. ' if closing else '') + result)
 
     @staticmethod
     def record_resolved(project, ids, note, action):
@@ -480,78 +468,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for entry_id in ids:
             projects.append_jsonl(target, {'time': stamp, 'resolved': entry_id, 'action': action,
                                             **({'note': note} if note else {})})
-        return True
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.cors()
-        self.send_header('Access-Control-Allow-Methods', 'GET')
-        self.end_headers()
-
-    def show_shot(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        rel = (query.get('f') or [''])[0]
-        path = os.path.realpath(os.path.join(HOME, 'projects', rel))
-        kind = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-                '.webp': 'image/webp'}.get(os.path.splitext(path)[1].lower())
-        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/screenshots/.+', path)
-        if not allowed or not kind or not os.path.isfile(path):
-            self.send_response(404)
-            self.end_headers()
-            self.wfile.write(b'No such screenshot.')
-            return
-        self.send_response(200)
-        self.send_header('Content-Type', kind)
-        self.send_header('Cache-Control', 'max-age=60')
-        self.cors()
-        self.end_headers()
-        with open(path, 'rb') as f:
-            self.wfile.write(f.read())
-
-    def show_plan(self):
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        rel = (query.get('f') or [''])[0]
-        path = os.path.realpath(os.path.join(HOME, 'projects', rel))
-        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/plans/[^/]+\.md', path)
-        if not allowed or not os.path.isfile(path):
-            self.send_response(404)
-            self.end_headers()
-            self.wfile.write(b'No such plan.')
-            return
-        with open(path, encoding='utf-8') as stream:
-            self.render_plan(path, stream.read())
-
-    def render_plan(self, path, text):
-        project = os.path.basename(os.path.dirname(os.path.dirname(path)))
-        name = os.path.basename(path)
-        workers = []
-        for p in data()[0]['projects']:
-            if p['id'] != project:
-                continue
-            owners = [it['Item'] for it in p['items'] if it.get('Item')
-                      and (name == it['Item'] + '.md' or name.startswith(it['Item'] + '-'))]
-            if owners:
-                owner = max(owners, key=len)
-                workers = [w for w in p['workers'] if w.get('item') == owner and w.get('live') == 'live' and w.get('tab')]
-        agents = ''.join(f'<a href="/agent?terminal={urllib.parse.quote(w["tab"])}" target="_blank">Talk to {html.escape(w["title"])} ↗</a>'
-                         for w in workers)
-        agents = f'<div class=agents>{agents}</div>' if agents else ''
-        body = PLAN_PAGE.replace('{{TITLE}}', html.escape(name)).replace('{{AGENTS}}', agents).replace(
-            '{{MD}}', html.escape(text)).encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(body)
-
-    def reply(self, ok, error):
-        body = b'<script src="/ui/return.js"></script>Opened in Orca.' if ok else error
-        self.send_response(200 if ok else 404)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
+    def release_action(self):
+        """Approve a waiting deploy (/release) or re-run an old one (/rollback) that the Releases tab shows."""
+        action, body = self.path[1:], self.json_body()
+        try:
+            key, run_id, repo = str(body.get('app')), int(body.get('run_id')), str(body.get('repo') or '')
+        except (TypeError, ValueError):
+            return self.text(400, 'Invalid release request.')
+        app = next((a for a in data()[0].get('releases') or [] if (a.get('repo'), a.get('key')) == (repo, key)), None)
+        if not app or app.get('error') or not app.get('revision') or body.get('revision') != app['revision']:
+            return self.text(409, 'Deployment changed. Refresh and check it again.')
+        run = (find_waiting if action == 'release' else find_rollback)(app, run_id)
+        if not run:
+            return self.text(409, 'This run is not shown on the page.')
+        try:
+            if action == 'release':
+                result = areas.call('releases', 'approve', key, run_id, repo_id=repo)
+            else:
+                result = areas.call('releases', 'rerun', key, run_id, run['job_id'], repo_id=repo)
+            ok, message = result['ok'], result['message']
+        except (proc.CommandFailed, areas.AreaUnavailable, config.ConfigError) as error:
+            ok, message = False, f'Refused or failed: {error}'
+        print(time.strftime('%H:%M'), action, repo, key, run_id, 'ok' if ok else 'failed', message, flush=True)
+        self.text(200 if ok else 409, message)
 
 
 def prime_panel():
@@ -591,10 +531,7 @@ class PanelRequest(Handler):
 
     def render_plan(self, path, text):
         # The panel renders Markdown locally. Never parse a script out of an HTML page.
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/markdown; charset=utf-8')
-        self.end_headers()
-        self.wfile.write(text.encode())
+        self.send(200, 'text/markdown; charset=utf-8', text.encode())
 
     def send_response(self, code, message=None):
         self.status = code
