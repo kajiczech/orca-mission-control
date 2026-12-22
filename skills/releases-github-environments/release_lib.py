@@ -31,7 +31,6 @@ class App:
     key: str
     title: str
     environment: str
-    workflow: str
     paths: tuple
     deploy_first: bool = False
 
@@ -43,7 +42,7 @@ class Context:
         self.repo = repo['github']
         self.checkout = repo['checkout']
         self.base = repo.get('base') or 'main'
-        self.apps = tuple(App(a['key'], a.get('title') or a['key'], a['environment'], a.get('workflow', ''),
+        self.apps = tuple(App(a['key'], a.get('title') or a['key'], a['environment'],
                               tuple(a.get('paths') or ()), bool(a.get('deploy_first'))) for a in settings.get('apps') or [])
         self.by_key = {a.key: a for a in self.apps}
         self.schema = settings.get('schema_path') or None

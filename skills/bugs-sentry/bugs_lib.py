@@ -2,7 +2,7 @@
 
 Impact = reach x level x priority x area weight x trend x freshness x unhandled (x 0.3 when it looks like
 infrastructure). Reach is users in 14 days, or events / 50 when an issue has no user context.
-Area weights are settings: [{weight, name, pattern}], first match wins; no weights = every area counts 1."""
+Area weights are settings: [{weight, name, pattern}], first match wins, upper or lower case; no weights = every area counts 1."""
 import re
 
 LEVEL = {'fatal': 3.0, 'error': 1.0, 'warning': 0.4}
@@ -18,9 +18,9 @@ def score(issue, weights=(), infra_pattern=None):
     average = max(sum(week) / len(week), 0.1)
     trend = min(max(last_day / average, 0.5), 3.0)
     reach = issue['userCount'] or events_14d / 50
-    text = f"{issue['title']} {issue.get('culprit') or ''}".lower()
-    weight, area = next(((float(w['weight']), w['name']) for w in weights if re.search(w['pattern'], text)), (1.0, 'other'))
-    infra = bool(infra_pattern and re.search(infra_pattern, text))
+    text = f"{issue['title']} {issue.get('culprit') or ''}"
+    weight, area = next(((float(w['weight']), w['name']) for w in weights if re.search(w['pattern'], text, re.I)), (1.0, 'other'))
+    infra = bool(infra_pattern and re.search(infra_pattern, text, re.I))
     fresh = 1.5 if issue.get('substatus') in ('new', 'regressed', 'escalating') else 1.0
     unhandled = 1.5 if issue.get('isUnhandled') else 1.0
     value = (reach * LEVEL.get(issue['level'], 1.0) * PRIORITY.get(issue.get('priority'), 1.0)
