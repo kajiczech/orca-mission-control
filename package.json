@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "build": "cd orca && node build.mjs",
+    "package-dev": "node orca/package-dev.mjs",
     "typecheck": "tsc -p .",
     "test": "orca plugin test . --json",
     "check": "npm run build && orca plugin types . --json && npm run typecheck && npm test && orca plugin validate . --json && orca plugin check . --json"

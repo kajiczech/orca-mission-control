@@ -272,7 +272,13 @@ load.cache_clear = _load.cache_clear
 
 def dry():
     """MC_DRY=1: every outside write is refused (the shim enforces it; scripts also check it)."""
-    return os.environ.get('MC_DRY') == '1'
+    return os.environ.get('MC_DRY') == '1' or shows_another_home()
+
+
+def shows_another_home():
+    """`projects` links into another home, as in a test copy. Two dispatchers on one board would undo each other's work."""
+    owner = os.path.dirname(os.path.realpath(PROJECTS))
+    return owner != os.path.realpath(HOME) and os.path.isfile(os.path.join(owner, 'config.toml'))
 
 
 def dashboard_id(home=None):

@@ -290,8 +290,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def project_file(self, pattern):
         """The real path of ?f=<project>/<file> when it matches the pattern inside that project, else None."""
         [name] = self.query('f')
-        path = os.path.realpath(os.path.join(HOME, 'projects', name))
-        allowed = re.fullmatch(re.escape(os.path.realpath(HOME)) + r'/projects/[^/]+/' + pattern, path)
+        root = os.path.realpath(f'{HOME}/projects')
+        path = os.path.realpath(os.path.join(root, name))
+        allowed = re.fullmatch(re.escape(root) + '/[^/]+/' + pattern, path)
         return path if allowed and os.path.isfile(path) else None
 
     def show_shot(self):

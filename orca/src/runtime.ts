@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { folder } from './home'
 import type { Activation } from './protocol'
 import sources from './runtime.generated.js'
 
@@ -13,7 +14,7 @@ const execute = promisify(execFile)
 export const localOrca = { ORCA_ENVIRONMENT: '', ORCA_PAIRING_CODE: '' } as const
 const root = join(homedir(), '.local', 'share', 'orca-mission-control')
 const version = createHash('sha256').update(JSON.stringify(sources)).digest('hex')
-export const home = resolve(process.env.MISSION_CONTROL_HOME || join(homedir(), 'mission-control'))
+export const home = resolve(process.env.MISSION_CONTROL_HOME || join(homedir(), folder))
 export const plugin = join(root, version)
 export const path = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'),
   '/Applications/Orca.app/Contents/Resources/bin', process.env.PATH].join(':')

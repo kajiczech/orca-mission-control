@@ -39,7 +39,10 @@ This needs the `orca` command on `PATH`. It builds the panel and the worker, che
 
 - Commit both generated modules, `orca/src/dashboard.generated.js` and `orca/src/runtime.generated.js`, with the source change. CI rebuilds them and fails when they differ.
 - The runtime contains only files that Git knows. Run `git add` on a new file before you build.
-- To try your copy in Orca, run `orca plugin install . --json` from a clean clone without `node_modules`, and review the access request. Install one copy only: two copies would share the same home.
+- To try your copy in Orca beside the released plugin, run `npm run package-dev -- <new folder>` and `orca plugin install <new folder> --json`, and review the access request. This copy is named "Mission Control (dev)" and uses `~/mission-control-dev`, so it cannot touch your real boards. Fill that folder first, with one of these:
+  - Your real projects, always read-only: `mkdir ~/mission-control-dev && ln -s ~/mission-control/{config.toml,local,projects} ~/mission-control-dev/`. A home whose `projects` links into another home cannot write or start a dispatcher.
+  - Sample data: `bin/mc-demo ~/mission-control-dev --no-serve`.
+- Never enable two copies that use the same folder.
 - `bin/vendor/` holds two browser libraries, so the dashboard also works offline. `marked.js` is `lib/marked.esm.js` of the npm package Marked 12.0.2. `mermaid.min.js` is `dist/mermaid.min.js` of the npm package Mermaid 11.17.2. Copy the license too when you update one.
 
 ## Write a handler
