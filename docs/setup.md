@@ -80,6 +80,24 @@ A finished item is one whose pull requests are all merged or closed, or one mark
 
 Usage caps need a compatible five-hour usage indicator. Workspace token accounting currently reads Claude Code session files only. Use time budgets for other providers.
 
+## Change the workflow
+
+Ask the Front Desk in your own words, or edit the files. Every default can change:
+
+| You want to | Change |
+|---|---|
+| Skip or add a step, or give it another agent, model or budget | `[[steps]]` in `config.toml` |
+| Approve no plans, or try no changes yourself | `on = false` for the step `SIGNOFF` or `OWNER_TRY` |
+| Try every change before the merge | `human_test_default: always` in the project's `WORKFLOW.md` |
+| Give a GO before every merge | a new step with `driver = "OWNER"` before `PUSHED` in `[[steps]]` |
+| Let approved pull requests of a project merge by themselves, or not | `allow.merge_queue` in `WORKFLOW.md` |
+| Keep each released item open until you have checked it fully | `close_unchecked: never` in `WORKFLOW.md` |
+| Use another tracker, approval, audit, release or notification handler | `[areas]` in `config.toml`, also per repo |
+| Add a rule of your own | a line in `local/rules.md` |
+| Limit what may leave your machine | `[writes]` in `config.toml` |
+
+You cannot turn off the [fixed limits](../README.md#safety-and-its-limits).
+
 ## Where the rules live
 
 - The home defaults to `~/mission-control`. To override it, set `MISSION_CONTROL_HOME` in the environment Orca inherits. Each installation uses one home across its local workspaces.

@@ -58,9 +58,9 @@ With the releases area on, autopilot tracks the deploy of the merge commit throu
 - The dispatcher starts one read-only worker in the home workspace. It checks that the merged change is live (deploy runs green, the app answers) and repeats the core click path in an Orca tab of the home workspace.
 - Production access is READ-ONLY. Never roll back, re-sync, restart or apply by hand: rollbacks go through the Releases tab, which the owner clicks.
 - A failure → tell the owner with the rollback options.
-- It cannot finish, because the rest needs a login, a log or a database read that no agent has. Decide by the risk. Do this also for the items that already wait with `SHIP_CHECK=TODO`:
-  - **Low risk**, the change is live and nothing failed since the release → close it without asking: `bin/mc-update <P> <item> --gate SHIP_CHECK=SKIP --note "live, no failures; not checked: <what>"`, then go on as on success.
-  - **Risky** → `bin/mc-update <P> <item> --gate SHIP_CHECK=TODO --note "<what is missing>" --waiting "<what is missing>"`. The item stays open and the watchdog stops reminding you. When the missing part is there, check again and record the result.
+- It cannot finish, because the rest needs a login, a log or a database read that no agent has. Decide by the WORKFLOW's `close_unchecked` and the risk. Do this also for the items that already wait with `SHIP_CHECK=TODO`:
+  - **Low risk** and `close_unchecked: low_risk` (the default), the change is live and nothing failed since the release → close it without asking: `bin/mc-update <P> <item> --gate SHIP_CHECK=SKIP --note "live, no failures; not checked: <what>"`, then go on as on success.
+  - **Risky**, or `close_unchecked: never` → `bin/mc-update <P> <item> --gate SHIP_CHECK=TODO --note "<what is missing>" --waiting "<what is missing>"`. The item stays open and the watchdog stops reminding you. When the missing part is there, check again and record the result.
   - Risky means that a hidden fault could lock people out (bans, sign-in, permissions), move money or accounts, change or delete stored data, or open a security hole. Not sure → risky.
 - On success: mark the row DONE and set the issues `DONE` through the tracker handler. A bug item then waits for its 24-hour check (bugs.md).
 - Then notify the owner (owner.md, Notifications).
