@@ -217,10 +217,13 @@ def deploys_this_pr(run, paths, settings):
     return True
 
 
+HARMLESS = ('success', 'skipped', 'cancelled', 'neutral')
+
+
 def superseded(run, merge_sha, repo, base):
-    """A deploy run still waiting for approval is obsolete when a later run of the same workflow succeeded
-    on a base-branch commit that contains the merge: that later run already shipped this change."""
-    if not (run.get('status') == 'waiting' or run.get('conclusion') == 'failure') or not run.get('workflow_id'):
+    """A deploy run that did not succeed (it waits, failed, or hangs in GitHub's queue) is obsolete when a later run of
+    the same workflow succeeded on a base-branch commit that contains the merge: that run already shipped this change."""
+    if run.get('conclusion') in HARMLESS or not run.get('workflow_id'):
         return False
     try:
         later = api(repo_path(f"actions/workflows/{run['workflow_id']}/runs?branch={base}&status=success"
@@ -237,7 +240,7 @@ def release_from_runs(runs, pr, settings):
     if not runs:
         return {'state': 'releasing', 'url': f"https://github.com/{pr['repo']}/commit/{pr['merge_sha']}", 'run_id': None}
     failed = [r for r in runs if r['status'] == 'completed'
-              and r['conclusion'] not in ('success', 'skipped', 'cancelled', 'neutral')]
+              and r['conclusion'] not in HARMLESS]
     first = [re.compile(a['workflow_name'], re.I) for a in settings.get('apps') or []
              if a.get('deploy_first') and a.get('workflow_name')]
     # An app that must go live first (deploy_first, for example the API its clients call) shows its approval first.

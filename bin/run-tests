@@ -1,38 +1,49 @@
 #!/usr/bin/env python3
-"""Run every test package: bin/tests and each skills/<name>/tests, one process per package (each gets its own temp home).
+"""Run every test file of bin/tests and of each skills/<name>/tests, a few at a time. Each file is its own process with
+its own temp home.
 
 Usage: python3 bin/run-tests [-v]"""
 import glob
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 BIN = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(BIN)
 sys.path.insert(0, BIN)
 from lib import proc  # noqa: E402
 
+PARALLEL = min(4, os.cpu_count() or 1)
 
-def packages():
-    return [(os.path.join(BIN, 'tests'), BIN)] + [
-        (folder, os.path.dirname(folder)) for folder in sorted(glob.glob(os.path.join(ROOT, 'skills', '*', 'tests')))]
+
+def test_files():
+    folders = [os.path.join(BIN, 'tests'), *sorted(glob.glob(os.path.join(ROOT, 'skills', '*', 'tests')))]
+    return [file for folder in folders for file in sorted(glob.glob(os.path.join(folder, 'test_*.py')))]
+
+
+def run_file(file):
+    folder = os.path.dirname(file)
+    top = os.path.dirname(folder)
+    env = {k: v for k, v in os.environ.items() if k not in ('MC_TEST_ROOT', 'MC_DRY', 'MISSION_CONTROL_HOME')}
+    cmd = [sys.executable, '-m', 'unittest', 'discover', '-s', folder, '-t', top, '-p', os.path.basename(file)]
+    return proc.run(cmd + ['-v'] * ('-v' in sys.argv), timeout=900, cwd=top, env={**env, 'PYTHONDONTWRITEBYTECODE': '1'})
 
 
 def main():
-    total, failed = 0, []
-    env = {k: v for k, v in os.environ.items() if k not in ('MC_TEST_ROOT', 'MC_DRY', 'MISSION_CONTROL_HOME')}
-    env['PYTHONDONTWRITEBYTECODE'] = '1'
-    for start, top in packages():
-        cmd = [sys.executable, '-m', 'unittest', 'discover', '-s', start, '-t', top] + (['-v'] if '-v' in sys.argv else [])
-        result = proc.run(cmd, timeout=900, cwd=top, env=env)
-        found = re.search(r'Ran (\d+) tests?', result.stderr)
-        total += int(found.group(1)) if found else 0
-        label = os.path.relpath(start, ROOT)
-        if result.returncode != 0:
-            failed.append(label)
-            sys.stderr.write(result.stderr)
-        print(f"{label}: {'OK' if result.returncode == 0 else 'FAILED'} ({found.group(1) if found else 0} tests)")
-    print(f"Ran {total} tests in {len(packages())} packages: {'OK' if not failed else 'FAILED: ' + ', '.join(failed)}")
+    files, total, failed = test_files(), 0, []
+    with ThreadPoolExecutor(PARALLEL) as pool:
+        for file, result in zip(files, pool.map(run_file, files)):
+            found = re.search(r'Ran (\d+) tests?', result.stderr)
+            count = int(found.group(1)) if found else 0
+            total += count
+            label = os.path.relpath(file, ROOT)
+            # A file without a single test is a broken import or a wrong name, never a pass.
+            if result.returncode != 0 or not count:
+                failed.append(label)
+                sys.stderr.write(result.stderr)
+            print(f"{label}: {'FAILED' if label in failed else 'OK'} ({count} tests)")
+    print(f"Ran {total} tests in {len(files)} files: {'FAILED: ' + ', '.join(failed) if failed else 'OK'}")
     sys.exit(1 if failed else 0)
 
 

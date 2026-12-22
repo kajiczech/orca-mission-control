@@ -12,8 +12,8 @@ BASE = open(os.path.join(config.PLUGIN, 'bin', 'testing', 'home_config.toml')).r
 
 
 def data(phase='SIGNOFF_OWNER', need_text='Read the design doc https://x and choose A or B (recommend A)', workers=(),
-         state='IN_PROGRESS', issues=True, tracker_project='P'):
-    item = {'Item': 'a', 'Phase': phase, 'Issues': 'SHOP-1'}
+         state='IN_PROGRESS', issues=True, tracker_project='P', path=None, **cells):
+    item = {'Item': 'a', 'Phase': phase, 'Issues': 'SHOP-1', '_path': path, **cells}
     needs = [{'id': 'phase:P:a', 'kind': 'phase', 'project': 'P', 'item': 'a', 'text': need_text}] if 'SIGNOFF' in phase else []
     rows = [{'key': 'SHOP-1', 'title': 't', 'state': state, 'url': 'u'}] if issues else None
     return {'projects': [{'id': 'P', 'items': [item], 'workers': list(workers), 'tracker_project': tracker_project,
@@ -28,14 +28,14 @@ class Findings(unittest.TestCase):
     def test_owner_wait_without_agent(self):
         self.assertEqual(keys(data()), ['no-agent'])
 
-    def test_agent_named_by_issue_counts(self):
-        self.assertEqual(keys(data(workers=[{'title': 'SHOP-1 design v3', 'workspace': 'shop-1-x'}])), [])
+    def test_an_unmatched_agent_in_the_workspace_counts(self):
+        self.assertEqual(keys(data(workers=[{'title': 'SHOP-1 design v3', 'path': '/w/a'}], path='/w/a')), [])
 
     def test_clean_with_agent(self):
-        self.assertEqual(keys(data(workers=[{'title': 'a: design discussion'}])), [])
+        self.assertEqual(keys(data(workers=[{'item': 'a'}])), [])
 
     def test_vague_need_text(self):
-        self.assertIn('vague-need', keys(data(need_text='Owner plan sign-off pending.', workers=[{'title': 'a: x'}])))
+        self.assertIn('vague-need', keys(data(need_text='Owner plan sign-off pending.', workers=[{'item': 'a'}])))
 
     def test_tracker_open_when_board_done_but_issue_in_progress(self):
         self.assertEqual(keys(data(phase='DONE')), ['idle', 'tracker-open'])
@@ -61,6 +61,38 @@ class Findings(unittest.TestCase):
         found['projects'][0]['issues'][0]['key'] = '#12'
         found['projects'][0]['tracker'] = {'key_pattern': r'#\d+', 'issue_url': 'https://github.com/acme/shop/issues/{n}'}
         self.assertIn('tracker-open', keys(found))
+
+
+class BoardAgainstReality(unittest.TestCase):
+    LOG = {'at': '2026-03-02 10:00', 'text': 'owner decided: one PR'}
+
+    def test_a_log_line_newer_than_the_row(self):
+        for event, expected in (('2026-03-01 09:00 built', ['row-behind-log']), ('no date', ['row-behind-log']),
+                                ('2026-03-02 10:00 owner decided: one PR', [])):
+            row = {'Last event': event, '_latest': self.LOG}
+            self.assertEqual(keys(data(phase='BUILDING', **row)), expected, event)
+        for phase in ('SHIP_CHECK', 'DONE'):
+            self.assertNotIn('row-behind-log', keys(data(phase=phase, _latest=self.LOG)))
+
+    def test_a_done_item_with_a_workspace(self):
+        done = data(phase='DONE', state='DONE', path='/w/a')
+        self.assertIn('workspace-left', keys(done))
+        done['projects'][0]['items'].append({'Item': 'b', 'Phase': 'BUILDING', '_path': '/w/a'})
+        self.assertNotIn('workspace-left', keys(done))
+
+    def test_an_open_item_past_the_worker_steps_keeps_an_agent(self):
+        self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a')), ['no-agent'])
+        self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', workers=[{'item': 'a'}])), [])
+        self.assertEqual(keys(data(phase='SHIP_CHECK', path='/w/a')), [])
+
+    def test_a_row_that_names_a_closed_agent(self):
+        cell = {'Workers (dispatch ids)': 'ctx_1 (item agent, live)'}
+        self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', workers=[{'item': 'a', 'id': 'ctx_2'}], **cell)),
+                         ['row-names-old-agent'])
+        self.assertEqual(keys(data(phase='SHEPHERD', path='/w/a', workers=[{'item': 'a', 'id': 'ctx_1'}], **cell)), [])
+
+    def test_a_failed_orca_read_reports_no_missing_agent(self):
+        self.assertEqual(keys({**data(phase='SHEPHERD', path='/w/a'), 'errors': {'workers:run_1': 'offline'}}), [])
 
 
 class TrackerRead(unittest.TestCase):

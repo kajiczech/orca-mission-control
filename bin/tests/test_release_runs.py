@@ -28,6 +28,23 @@ class DeployRuns(unittest.TestCase):
         self.assertTrue(concerns('web deploy', ['anything']))
 
 
+class Superseded(unittest.TestCase):
+    def check(self, later, **run):
+        with patch.object(gh, 'api', side_effect=[{'workflow_runs': later}, {'status': 'ahead'}]):
+            return gh.superseded({'workflow_id': 1, 'created_at': '2026-03-01T09:00:00Z', **run}, 'merged', 'o/r', 'main')
+
+    def test_a_later_success_replaces_every_run_that_did_not_succeed(self):
+        for run in ({'status': 'queued'}, {'status': 'waiting'}, {'status': 'in_progress'}, {'conclusion': 'failure'},
+                    {'conclusion': 'timed_out'}):
+            self.assertTrue(self.check([{'head_sha': 'x'}], **run), run)
+            self.assertFalse(self.check([], **run), run)
+
+    def test_a_finished_run_needs_no_lookup(self):
+        with patch.object(gh, 'api') as api:
+            self.assertFalse(gh.superseded({'workflow_id': 1, 'conclusion': 'success'}, 'merged', 'o/r', 'main'))
+        api.assert_not_called()
+
+
 class MergeQueueHistory(unittest.TestCase):
     def test_uses_earliest_containing_batch_across_pages(self):
         def batch(name, hour):
