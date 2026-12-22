@@ -188,8 +188,9 @@ def send_answer(agent, text):
 MAX_BODY = 64 * 1024
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
                '.webp': 'image/webp'}
-SCRIPTS = frozenset(('/ui/start.js', '/ui/dashboard.js', '/ui/review-check.js', '/ui/markdown.js', '/ui/plan.js',
-                     '/vendor/marked.js', '/vendor/mermaid.min.js'))
+PAGE_MODULES = ('start', 'dashboard', 'clicks', 'links', 'markdown', 'pipeline', 'plan', 'projects', 'releases', 'replies',
+                'review-check', 'reviews', 'shots', 'text')
+SCRIPTS = frozenset((*(f'/ui/{name}.js' for name in PAGE_MODULES), '/vendor/marked.js', '/vendor/mermaid.min.js'))
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data:; "
        "connect-src 'self'; frame-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; "
        "frame-ancestors 'none'")

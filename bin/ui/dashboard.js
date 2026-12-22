@@ -1,166 +1,29 @@
+import { createClicks } from './clicks.js'
+import { createLinks } from './links.js'
+import { esc, renderMarkdown } from './markdown.js'
+import { createPipeline } from './pipeline.js'
+import { createProjects } from './projects.js'
+import { createReleases } from './releases.js'
+import { createReplies } from './replies.js'
 import { reviewCheck } from './review-check.js'
-import { allowedUrl, esc, renderMarkdown } from './markdown.js'
-
-// PLAN_REVIEW -> plan review
-const words = id => String(id || '').replace(/_/g, ' ').toLowerCase();
-const linkTarget = value => allowedUrl(value) ? esc(value) : '#'
+import { createReviews } from './reviews.js'
+import { createShots } from './shots.js'
+import { linkTarget, readableTitle, SPIN, words } from './text.js'
 
 export function start({fetch, confirm, alert, localStorage, location, interval, shotAttribute}) {
-  // The workflow steps of config.toml in order, and who drives each. Both come from /api.
   let lastData, pageVersion;
-  let PHASES = [], DRIVERS = {};
-  // Repos and trackers come from /api (config.toml and each tracker's `describe`).
-  let REPOS = {}, DEFAULT_REPO = null;
-  const ghBase = repo => `https://github.com/${(REPOS[repo || DEFAULT_REPO] || {}).github || ''}`;
-  const prUrl = (n, repo) => `${ghBase(repo)}/pull/${n}`;
-  // A handler can give a pattern that JavaScript cannot read. Its keys stay plain text.
-  function readable(pattern){
-    try { return !!new RegExp(pattern); } catch { return false; }
-  }
-  function trackers(){
-    return Object.values(REPOS).map(r => r.tracker || {})
-      .filter(t => t.key_pattern && t.issue_url && !t.key_pattern.startsWith('#'));
-  }
-  function issueUrl(key, repo){
-    const options = repo && REPOS[repo]?.tracker?.key_pattern ? [REPOS[repo].tracker] : trackers();
-    const t = options.find(t => new RegExp('^(?:' + t.key_pattern + ')$').test(key));
-    return t?.issue_url ? t.issue_url.replace('{key}', encodeURIComponent(key.replace(/^#/, ''))) : null;
-  }
-  function issueLink(key, cls = 'lnk', repo){
-    const url = issueUrl(key, repo);
-    return allowedUrl(url) ? `<a class="${cls}" href="${esc(url)}" target="_blank">${esc(key)}</a>` : esc(key);
-  }
-  function urlLabel(url){
-    const m = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
-    if (m) return `${m[1] === (REPOS[DEFAULT_REPO] || {}).github ? '' : m[1].split('/')[1] + ' '}PR #${m[2]} ↗`;
-    return url.replace(/^https?:\/\//, '').slice(0, 40) + ' ↗';
-  }
-  function webLink(url){
-    // Agents write the dashboard's own link with its address. The address differs per window, the route does not.
-    const open = url.match(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(\/open\?path=.+)$/);
-    if (open) return `<a class="lnk" href="${esc(open[1])}">Open in Orca ↗</a>`;
-    return `<a class="lnk" href="${esc(url)}" title="${esc(url)}" target="_blank">${esc(urlLabel(url))}</a>`;
-  }
-  // One pass over the plain text, so that no rule can match inside the link of another.
-  function linkify(value){
-    const text = String(value ?? '');
-    const keys = trackers().map(t => t.key_pattern).join('|');
-    const rule = new RegExp('(?<url>https?://[^\\s<>"]*[^\\s<>"\'.,;:)])|(?<=^|[\\s(,])#(?<pr>\\d{1,6})\\b'
-      + (keys ? `|(?<![\\w/-])(?<key>${keys})(?![\\w-])` : ''), 'g');
-    let html = '', end = 0;
-    for (const m of text.matchAll(rule)) {
-      const {url, pr, key} = m.groups;
-      html += esc(text.slice(end, m.index)) + (url ? webLink(url) : pr ? prNum(pr) : issueLink(key));
-      end = m.index + m[0].length;
-    }
-    return html + esc(text.slice(end));
-  }
-  function orcaLink(path){
-    return path ? `<a class="pill p-accent" href="/open?path=${encodeURIComponent(path)}" target="_blank" title="Switch Orca to this workspace">Open in Orca ↗</a>` : '';
-  }
-  function agentLink(w){
-    return w.tab ? `<a class="pill p-ok" href="/agent?terminal=${encodeURIComponent(w.tab)}" target="_blank" title="Switch Orca to this agent's tab">Watch ↗</a>` : '';
-  }
-  function prLinks(text, repo){
-    const nums = [...String(text || '').matchAll(/#(\d{1,6})\b/g)].map(m => m[1]);
-    return nums.map(n => `<a class="pill p-info" href="${prUrl(n, repo)}" target="_blank">PR #${n} ↗</a>`).join('');
-  }
-
-  // The five stages of the pipeline. A step of config.toml that is not listed joins the stage of the step before it.
-  const STAGES = [['Design', ['DESIGN','PLAN_REVIEW','SIGNOFF']], ['Build', ['BUILDING','OWNER_TRY']],
-    ['Check', ['AUDIT','REVIEW','MANUAL_TEST']], ['Ship', ['PUSHED','SHEPHERD','APPROVAL','QUEUE']],
-    ['Live', ['SHIP_CHECK','DONE']]];
-  const STEP_LABEL = {DESIGN:'design', PLAN_REVIEW:'plan review', SIGNOFF:'your sign-off', BUILDING:'build', OWNER_TRY:'you try it',
-    AUDIT:'audit', REVIEW:'review', MANUAL_TEST:'manual test', PUSHED:'push', SHEPHERD:'CI', APPROVAL:'approval', QUEUE:'queue',
-    SHIP_CHECK:'release', DONE:'done'};
-  const stepLabel = id => STEP_LABEL[id] || words(id);
-  function stageIndex(name){
-    const at = PHASES.indexOf(name);
-    for (let i = at; i >= 0; i--) {
-      const s = STAGES.findIndex(([, ids]) => ids.includes(PHASES[i]));
-      if (s >= 0) return s;
-    }
-    return at >= 0 ? 0 : -1;
-  }
-  function stages(){
-    return STAGES.map(([label], s) => [label, PHASES.filter(n => stageIndex(n) === s).map(id => [id, stepLabel(id)])])
-      .filter(([, steps]) => steps.length);
-  }
-  function currentStep(phase){
-    if (phase.side === 'SIGNOFF_OWNER' && PHASES.includes('SIGNOFF')) return 'SIGNOFF';
-    if (phase.side === 'BLOCKED_APPROVAL') return 'APPROVAL';
-    return phase.phase;
-  }
-  function pipeline(phase, item){
-    // Extra steps for this item come from gates.jsonl lines with "after" (the step they follow) and "label".
-    const gates = item._gates || {}, known = new Set(PHASES);
-    const extras = Object.entries(gates).filter(([id, g]) => !known.has(id) && g.after);
-    const groups0 = stages().map(([label, steps]) => [label, steps.flatMap(st => [st,
-      ...extras.filter(([, g]) => g.after === st[0]).map(([id, g]) => [id, g.label || stepLabel(id)])])]);
-    const flat = groups0.flatMap(([, steps]) => steps.map(([id]) => id));
-    const extraNow = extras.map(([id]) => id).find(id => id === phase.unknown);
-    const cur = flat.indexOf(extraNow || currentStep(phase));
-    const blocked = !!(phase.side && phase.side !== 'QUEUED' && phase.side !== 'PAUSED');
-    let n = 0;
-    const groups = groups0.map(([label, steps]) => {
-      const nodes = steps.map(([id, sub]) => {
-        const k = n++;
-        let state = cur < 0 ? 'todo' : k < cur ? 'done' : k === cur ? (blocked ? 'blocked' : 'now') : 'todo';
-        const g = gates[id];
-        if (g && g.last === 'FAIL' && k !== cur) state = 'failed';
-        if (g && g.last === 'SKIP' && k !== cur) state = 'skipped';
-        // Owner steps are done only when gates.jsonl says so; passing them in phase order is not the owner's tick.
-        const unseen = DRIVERS[id] === 'OWNER' && state === 'done' && !(g && (g.last === 'PASS' || g.last === 'SKIP'));
-        if (unseen) state = 'missed';
-        const mark = state === 'done' ? '✓' : state === 'blocked' ? '!' : state === 'failed' ? '✕' : '';
-        const tip = !g ? '' : g.last === 'SKIP'
-          ? ` title="${esc(`${sub}: skipped${g.reason ? ' — ' + g.reason : ''}`)}"`
-          : ` title="${esc(`${sub}: ${g.fails} failed round${g.fails === 1 ? '' : 's'}; last ${g.last}${g.round ? ' (r' + g.round + ')' : ''}${g.time ? ' at ' + g.time : ''}`)}"`;
-        const tip2 = unseen ? ` title="${esc(sub + ': never happened (no gate line)')}"` : tip;
-        return `<div class="dn ${state}"${tip2}><div class="node">${mark}</div><div class="lab">${esc(sub)}</div></div>`;
-      }).join('');
-      const first = n - steps.length, last = n - 1;
-      const gstate = cur < 0 ? 'todo' : last < cur ? 'done' : first <= cur ? 'now' : 'todo';
-      return `<div class="dg ${gstate}"><div class="gh">${label}</div><div class="gn">${nodes}</div></div>`;
-    }).join('');
-    const detail = words(item.Phase);
-    const caption = phase.side === 'QUEUED' || detail === words(phase.phase) ? '' : detail;
-    return `<div class="dstep">${groups}</div>${caption ? `<div class="now-cap">${esc(caption.slice(0, 90))}</div>` : ''}`;
-  }
-
-  function phasePill(text, phase){
-    if (phase.side === 'QUEUED') return '<span class="pill p-mute">queued</span>';
-    if (phase.side === 'PAUSED') return '<span class="pill p-mute">paused</span>';
-    if (phase.side) return `<span class="pill p-warn">${esc(words(phase.side))}</span>`;
-    if (phase.phase) return `<span class="pill sp">${esc(words(phase.phase))}</span>`;
-    return `<span class="pill p-mute">${esc(String(text).slice(0,30) || '—')}</span>`;
-  }
-
-  function prPills(pr){
-    const out = [];
-    out.push(pr.state === 'MERGED' ? '<span class="pill p-ok">merged</span>' : pr.state === 'CLOSED' ? '<span class="pill p-bad">closed</span>' : '<span class="pill p-info">open</span>');
-    if (pr.isInMergeQueue) out.push(`<span class="pill p-accent">merge queue · ${esc((pr.queue||'').toLowerCase())}</span>`);
-    const rd = pr.reviewDecision;
-    if (rd) out.push(`<span class="pill ${rd === 'APPROVED' ? 'p-ok' : rd === 'CHANGES_REQUESTED' ? 'p-warn' : 'p-mute'}">review: ${esc(words(rd))}</span>`);
-    const ck = pr.checks;
-    if (ck) out.push(`<span class="pill ${ck === 'SUCCESS' ? 'p-ok' : ck === 'FAILURE' || ck === 'ERROR' ? 'p-bad' : 'p-info'}">checks: ${esc(ck.toLowerCase())}</span>`);
-    return out.join('');
-  }
-
-  function issuePill(state){
-    const cls = {IN_REVIEW: 'p-info', IN_PROGRESS: 'p-accent', DONE: 'p-ok'}[state] || 'p-mute';
-    return `<span class="pill ${cls}">${esc(words(state))}</span>`;
-  }
+  const redraw = () => { if (lastData) keepTyping(() => renderView(lastData)); };
+  const snapshot = () => lastData;
+  const clicks = createClicks({fetch, redraw}), {post, perform, results} = clicks;
+  const links = createLinks(), {setRepos, issueLink, linkify, prNum, prLinks, orcaLink, needLink, humanTestLinks, talkLinks} = links;
+  const steps = createPipeline(), {setTable} = steps;
+  const shots = createShots({localStorage, shotAttribute}), {shotToggle, openShot} = shots;
+  const {needKey, answered, resolveBox, answerNeed, keepTyping} = createReplies({post, redraw, snapshot});
+  const {renderReleases, releaseLatest, releaseUpTo, rollBack} = createReleases({confirm, snapshot, links, clicks});
+  const {renderReviews, fitReviewShots, approvePr} = createReviews({confirm, snapshot, links, clicks, shots});
+  const {projectHtml, taskTitle} = createProjects({links, pipeline: steps, shots});
 
   // Shared event handlers work in the browser and in an isolated Orca frame.
-  document.addEventListener('input', e => {
-    if (e.target.matches('.resolve input')) {
-      const box = e.target.closest('.resolve');
-      delete box.dataset.changed;
-      replyErrors.delete(box.dataset.need);
-      replyState(box);
-    }
-  });
   document.addEventListener('toggle', e => {
     if (e.target.matches('details.shotbox')) shotToggle(e.target);
   }, true);
@@ -186,154 +49,6 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     if (b.hasAttribute('data-rollback')) rollBack(app, Number(b.dataset.rollback));
   });
 
-  const SHOTS_CLOSED = new Set(JSON.parse(localStorage.getItem('shotsClosed') || '[]'));
-  function shotToggle(d){ d.open ? SHOTS_CLOSED.delete(d.dataset.sk) : SHOTS_CLOSED.add(d.dataset.sk); localStorage.setItem('shotsClosed', JSON.stringify([...SHOTS_CLOSED])); }
-  let shotList = [], shotAt = 0;
-  function showShot(){
-    const a = shotList[shotAt], box = document.getElementById('lightbox');
-    box.innerHTML = `<button class="lbnav prev" aria-label="Previous">‹</button><div class="lbimage"><img alt="${esc(a.dataset.cap)}"></div><button class="lbnav next" aria-label="Next">›</button>
-      <div class="lbtools"><button class="lbzoom">Zoom in</button><span>${esc(a.dataset.cap)} · ${shotAt + 1} / ${shotList.length}</span><button>Close</button></div>`;
-    const source = a.querySelector('img'), target = box.querySelector('img');
-    if (source.dataset.shot && !source.src) source.addEventListener('load', () => { target.src = source.src; }, {once:true});
-    else target.src = source.src || a.href;
-    const zoom = box.querySelector('.lbzoom');
-    zoom.onclick = e => {
-      e.stopPropagation();
-      zoom.textContent = box.querySelector('.lbimage').classList.toggle('zoom') ? 'Fit' : 'Zoom in';
-    };
-    box.querySelector('img').onclick = e => { e.stopPropagation(); zoom.click(); };
-    box.querySelector('.prev').onclick = e => { e.stopPropagation(); stepShot(-1); };
-    box.querySelector('.next').onclick = e => { e.stopPropagation(); stepShot(1); };
-  }
-  function stepShot(n){ shotAt = (shotAt + n + shotList.length) % shotList.length; showShot(); }
-  function openShot(a){
-    let box = document.getElementById('lightbox');
-    if (!box) {
-      box = document.createElement('div'); box.id = 'lightbox';
-      box.onclick = () => box.classList.remove('on');
-      document.addEventListener('keydown', e => {
-        if (!box.classList.contains('on')) return;
-        if (e.key === 'Escape') box.classList.remove('on');
-        else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); stepShot(1); }
-        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); stepShot(-1); }
-      });
-      document.body.appendChild(box);
-    }
-    shotList = [...a.closest('.shots').querySelectorAll('a')];
-    shotAt = shotList.indexOf(a);
-    showShot();
-    box.classList.add('on');
-    return false;
-  }
-
-  function humanTestLinks(p, it){
-    const h = it._human;
-    if (!h) return '';
-    const down = h.url && h.up === false ? `<span class="pill p-warn">${esc(h.url.replace(/^https?:\/\//, ''))} is not running — the dispatcher is restarting it</span>` : '';
-    const test = h.url && h.up !== false ? `<a class="testbtn" href="/testtab?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}" target="_blank">▶ Test here: ${esc(h.url.replace(/^https?:\/\//, ''))} ↗</a>` : '';
-    // A review card shows its guide itself.
-    const steps = /^review-\d+$/.test(it.Item) ? '' : `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + '/plans/' + h.file)}" target="_blank">Test steps ↗</a>`;
-    const sims = (h.simulators || []).map(dev => `<a class="pill sp" href="/sim?p=${encodeURIComponent(p.id)}&item=${encodeURIComponent(it.Item)}&device=${encodeURIComponent(dev)}" target="_blank">📱 ${esc(dev)} ↗</a>`).join('');
-    return `<div class="testrow">${test}${down}${sims}${steps}</div>`;
-  }
-
-  function talkLinks(d, project, item){
-    const found = (project?.workers || []).filter(w => item && w.item === item.Item && w.tab && w.live === 'live').slice(0, 3);
-    if (!found.length && d.dispatcher) return `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(d.dispatcher)}" target="_blank">Talk to dispatcher ↗</a>`;
-    return found.map(w => `<a class="pill talk" href="/agent?terminal=${encodeURIComponent(w.tab)}" target="_blank">Talk to ${esc(String(w.title).replace(/^[\w-]+:\s*/, ''))}${w.idle ? ' (idle)' : ''} ↗</a>`).join(' ');
-  }
-
-  // Bridge the gap until the next snapshot, including refreshes already in flight.
-  const needKey = e => JSON.stringify([e.project || '', e.ids]);
-  const answered = new Set();
-  function resolveBox(d, e){
-    const agent = e.agent;
-    const tip = 'reply-tip-' + encodeURIComponent(needKey(e));
-    return `<div class="resolve" data-need="${esc(needKey(e))}" data-revision="${esc(e.revision)}">
-      <input type="text" maxlength="1500" aria-label="Reply" aria-describedby="${tip}" enterkeyhint="send" placeholder="Reply to ${agent ? 'agent and dispatcher' : 'dispatcher'}">
-      <span class="reply-action">
-        <button class="respond" aria-describedby="${tip}" disabled>Respond</button>
-        <span class="reply-tip" id="${tip}" role="tooltip">Respond or press Enter to send your reply and clear ${e.ids.length > 1 ? 'all '+e.ids.length+' requests' : 'this request'}. The agent will ask again if needed.</span>
-      </span>
-      <button class="close">Mark resolved</button>
-      <span class="rstate" role="status"></span></div>`;
-  }
-  const post = (path, body) => fetch(path, {method: 'POST', body: body && JSON.stringify(body),
-    headers: {'Content-Type': 'application/json', 'X-Mission-Control': path.slice(1).split('?')[0]}});
-  const redraw = () => { if (lastData) keepTyping(() => renderView(lastData)); };
-  // Running clicks and their last answer. A refresh rebuilds the cards, so the page elements cannot hold them.
-  const results = new Map();
-  async function perform(key, pending, path, body){
-    if (results.get(key)?.busy) return;
-    results.set(key, {text: pending, busy: true});
-    redraw();
-    let result;
-    try {
-      const r = await post(path, body);
-      result = {text: await r.text(), ok: r.ok};
-    } catch {
-      result = {text: 'Could not confirm the result. Check it before you try again.'};
-    }
-    results.set(key, result);
-    redraw();
-    return result;
-  }
-  function resultState(key){
-    const r = results.get(key);
-    if (!r) return '';
-    return `<span class="rstate ${r.busy ? '' : r.ok ? 'ok' : 'bad'}" role="status">${r.busy ? SPIN : ''}${esc(r.text)}</span>`;
-  }
-  const SPIN = '<span class="spin" aria-hidden="true"></span>';
-  const waiting = (el, text) => { el.innerHTML = SPIN + esc(text); };
-  const sending = new Set(), replyErrors = new Map();
-  function replyState(box){
-    const field = box.querySelector('input'), busy = sending.has(box.dataset.need);
-    field.disabled = busy || !!(lastData.dry || lastData.syncing);
-    const changed = !!box.dataset.changed;
-    box.querySelector('.respond').disabled = field.disabled || changed || !field.value.trim();
-    const status = box.querySelector('.rstate'), error = replyErrors.get(box.dataset.need);
-    status.classList.toggle('bad', !!error);
-    status.textContent = changed ? 'Request or recipient changed. Check and edit your reply before sending.' : error || '';
-    const close = box.querySelector('.close');
-    close.disabled = field.disabled || changed;
-    close.textContent = field.value.trim() ? 'Send & resolve' : 'Mark resolved';
-    if (busy) waiting(status, 'Sending…');
-  }
-  // Enter always hands the work back. Only an explicit click marks it resolved.
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !e.target.matches?.('.resolve input')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!e.repeat) answerNeed(e.target.closest('.resolve'), 'respond');
-  }, true);
-  async function answerNeed(box, action){
-    const {need: key, revision, changed} = box.dataset;
-    const field = box.querySelector('input'), note = field.value;
-    if (changed || field.disabled || sending.has(key) || (action === 'respond' && !note.trim())) return;
-    const [project, ids] = JSON.parse(key);
-    sending.add(key);
-    replyErrors.delete(key);
-    replyState(box);
-    const findBox = () => [...document.querySelectorAll('.resolve')].find(el => el.dataset.need === key);
-    try {
-      const r = await post('/' + action, {ids, project, note, revision});
-      if (!r.ok) {
-        replyErrors.set(key, r.status < 500 ? await r.text() : 'Could not confirm delivery. Check before retrying.');
-        return;
-      }
-      drafts.delete(fieldKey(field));
-      const current = findBox();
-      if (current) current.querySelector('input').value = '';
-      answered.add(key);
-      redraw();
-    } catch {
-      replyErrors.set(key, 'Delivery unconfirmed. Check before retrying.');
-    } finally {
-      sending.delete(key);
-      const current = findBox();
-      if (current) replyState(current);
-    }
-  }
   function renderServices(d){
     const el = document.getElementById('services');
     const servers = d.services || [], docker = d.docker || [];
@@ -360,9 +75,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     return shown.includes(v) ? v : 'projects';
   }
   function renderMode(d){
-    REPOS = d.repos || {};
-    for (const r of Object.values(REPOS)) if (!readable(r.tracker?.key_pattern)) r.tracker = {};
-    DEFAULT_REPO = Object.keys(REPOS)[0] || null;
+    setRepos(d.repos);
     document.getElementById('nav-reviews').style.display = d.areas && d.areas.team_reviews === 'on' ? '' : 'none';
     document.getElementById('nav-releases').style.display = d.areas && d.areas.releases === 'on' ? '' : 'none';
     document.getElementById('dry').style.display = d.dry ? 'block' : 'none';
@@ -381,11 +94,6 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
         <td>${esc(r.item || '')}</td>
         <td class="muted">${r.exit_code ? `<span class="pill p-bad">exit ${esc(r.exit_code)}</span> ` : ''}${esc(r.undo || '')}</td></tr>`).join('')}</table></div>`
       : '<div class="card muted">No outside write yet.</div>';
-  }
-  function costPill(c){
-    if (!c) return '';
-    const k = c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(1) + 'M' : Math.round(c.tokens / 1e3) + 'k';
-    return `<span class="pill p-mute" title="tokens and agent minutes used by this item so far${c.over ? ' — over the step budget' : ''}">${c.over ? '⚠ ' : ''}${k} tokens · ${Math.round(c.minutes)} min</span>`;
   }
   function renderView(d){
     renderMode(d);
@@ -448,268 +156,19 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
           <div class="m">${r.issues.map(id => issueLink(id, '', p.repo)).join(', ')}${r.pending ? ' <span class="pill p-warn">Released · verification pending</span>' : r.done ? ' · finished ' + esc(r.done) : ''}</div></div></div>`).join('')}
       </div>`).join('') || '<div class="card muted">Nothing finished yet.</div>';
   }
-  // --- Releases ---------------------------------------------------------------------------------------------------
-  function ago(iso){
-    const s = (Date.now() - new Date(iso)) / 1000;
-    const rel = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
-    return `<span title="${esc(new Date(iso).toLocaleString())}">${rel}</span>`;
-  }
-  const shaLink = (sha, repo) => `<a class="sha" href="${ghBase(repo)}/commit/${esc(sha)}" target="_blank">${esc(sha.slice(0, 10))}</a>`;
-  const prNum = (n, repo) => n ? `<a class="lnk" href="${prUrl(n, repo)}" target="_blank">#${n}</a>` : '';
-  const aid = a => `${a.repo}/${a.key}`;
-  // What shipping these PRs (newest first) means; warn, never block.
-  function shipWarnings(app, prs){
-    const out = [];
-    const migrations = prs.flatMap(p => p.migrations || []);
-    if (migrations.length) out.push(`DB migration added: ${migrations.map(m => m.split('/').slice(-3).join('/')).join(', ')}`);
-    const schema = prs.filter(p => p.schema);
-    if (schema.length) out.push(`API schema changes in ${schema.map(p => '#' + (p.number || p.sha.slice(0, 10))).join(', ')}: release the other apps after this`);
-    const first = [...new Set(prs.flatMap(p => p.deploy_first || []))];
-    const firstApp = (lastData.releases || []).find(x => x.repo === app.repo && x.deploy_first);
-    if (first.length) out.push(`Release ${firstApp ? firstApp.name : 'the deploy-first app'} first: this build needs the API schema change of ${first.map(n => '#' + n).join(', ')}, which is not live yet`);
-    return out;
-  }
-  function renderReleases(apps){
-    const el = document.getElementById('rellist');
-    el.innerHTML = apps.map(a => {
-      if (a.error) return `<div class="card rel"><div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span></div><div class="warn">Cannot read: ${esc(a.error)}</div></div>`;
-      const prs = a.prs || [];
-      const latestShips = prs.filter(p => (a.latest_ships || []).includes(p.sha));
-      const seenRuns = new Set();
-      const latestRow = a.latest ? prs.findIndex(p => p.run?.run_id === a.latest.run_id) : -1;
-      const off = results.get('release:' + aid(a))?.busy ? 'disabled' : '';
-      const latestButton = `<button class="go" data-latest="1" ${off}>Release latest</button>`;
-      function releaseControl(p, i) {
-        if (i === latestRow) return latestButton;
-        const run = p.run?.run_id;
-        if (!run || run === a.latest?.run_id || seenRuns.has(run))
-          return `<span class="why">${esc(p.no_run || '')}</span>`;
-        seenRuns.add(run);
-        return `<button class="go small" data-upto="${i}" ${off}>Release up to here</button>`;
-      }
-      const rows = prs.map((p, i) => `<div class="relpr" data-i="${i}">
-          <div><div class="t">${esc(readableTitle(p.title))} ${prNum(p.number, a.repo)}</div>
-            <div class="m">${esc(p.author)} · merged ${ago(p.merged)} · ${shaLink(p.sha, a.repo)}</div>
-            ${(w => w.length ? `<div>${w.map(x => `<div class="warn">⚠ ${esc(x)}</div>`).join('')}</div>` : '')(shipWarnings(a, [p]))}</div>
-          <div class="acts">${releaseControl(p,i)}</div></div>`).join('');
-      return `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="pid">${esc(a.environment)}</span>
-          <span class="pill ${prs.length ? 'p-warn' : 'p-ok'}">${prs.length ? prs.length + ' unreleased PR' + (prs.length === 1 ? '' : 's') : 'up to date'}</span></div>
-        <div class="live"><b>Live now</b> ${shaLink(a.live.sha, a.repo)} · ${ago(a.live.at)} · ${prNum(a.live.number, a.repo)} ${esc(readableTitle(a.live.title))}
-          ${a.live.url ? `<a class="pill p-mute" href="${linkTarget(a.live.url)}" target="_blank">run ↗</a>` : ''}</div>
-        ${(a.deploying || []).map(x => `<div class="live"><span class="pill p-info">deploying now</span> ${shaLink(x.sha, a.repo)} <a class="pill p-mute" href="${linkTarget(x.url)}" target="_blank">run ↗</a></div>`).join('')}
-        <div class="latest">${a.latest
-          ? `${latestRow < 0 ? latestButton : ''}
-             <span class="m">ships ${latestShips.length} PR${latestShips.length === 1 ? '' : 's'} · ${shaLink(a.latest.sha, a.repo)}</span>
-             <a class="pill p-mute" href="${linkTarget(a.latest.url)}" target="_blank">waiting run ↗</a>`
-          : `<span class="m">${prs.length ? 'No deploy run waits for approval yet.' : 'Nothing to release.'}</span>`}${resultState('release:' + aid(a))}</div>
-        ${rows}</div>`;
-    }).join('') || '<div class="card muted"><span class="spin" aria-hidden="true"></span>Loading the deploys from GitHub…</div>';
-    document.getElementById('rollback').innerHTML = apps.filter(a => !a.error).map(a => `<div class="card rel" data-app="${esc(aid(a))}">
-        <div class="relhead"><h3>${esc(a.name)}</h3><span class="m">"Rollback" removes that deploy and every newer one: it re-runs the production deploy just before it, which then waits for your approval like any production deploy. Other environments are not touched.</span></div>
-        ${(a.history || []).map(h => `<div class="relpr">
-          <div><div class="t">${shaLink(h.sha, a.repo)} ${prNum(h.number, a.repo)} ${esc(h.title)}</div>
-            <div class="m">went live ${ago(h.at)}${h.url ? ` · <a href="${linkTarget(h.url)}" target="_blank">run ↗</a>` : ''}</div>
-            ${h.removes.length ? `<div class="m">removes ${h.removes.length} PR${h.removes.length === 1 ? '' : 's'}:<br>${h.removes.map(u => `${prNum(u.number, a.repo)} ${esc(u.title)}`).join('<br>')}</div>` : ''}
-            ${h.warnings.length ? `<div>${h.warnings.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')}</div>` : ''}</div>
-          <div class="acts">${h.can_rerun
-            ? `<button class="go small back" data-rollback="${esc(h.run_id)}" ${results.get('rollback:' + aid(a))?.busy ? 'disabled' : ''}>Rollback</button>`
-            : '<span class="why">older than 30 days: GitHub cannot re-run it</span>'}</div></div>`).join('') || '<div class="m">No earlier successful production deploy found.</div>'}
-        <div class="latest">${resultState('rollback:' + aid(a))}</div></div>`).join('');
-  }
-  const relApp = id => (lastData.releases || []).find(a => aid(a) === id);
-  function shipList(prs){ return prs.map(p => `  #${p.number || p.sha.slice(0, 10)} ${p.title} (${p.author})`).join('\n') || '  (no PR under the app paths; the run ships other changes)'; }
-  async function postRelease(action, app, runId, question, label){
-    const {key, repo, revision} = app;
-    if (await confirm(question, label))
-      await perform(`${action}:${aid(app)}`, action === 'release' ? 'approving…' : 'starting the re-run…', '/' + action,
-        {app: key, repo, run_id: runId, revision});
-  }
-  function releaseQuestion(a, prs){
-    const warns = shipWarnings(a, prs);
-    return `Release ${a.name} to production (${a.environment})?\n\nThese PRs ship:\n${shipList(prs)}` + (warns.length ? `\n\nWarnings:\n${warns.map(w => '  ⚠ ' + w).join('\n')}` : '');
-  }
-  function releaseLatest(key){
-    const a = relApp(key);
-    postRelease('release', a, a.latest.run_id, releaseQuestion(a, a.prs.filter(p => a.latest_ships.includes(p.sha))), 'Release to production');
-  }
-  function releaseUpTo(key, i){
-    const a = relApp(key);
-    postRelease('release', a, a.prs[i].run.run_id, releaseQuestion(a, a.prs.slice(i)), 'Release to production');
-  }
-  function rollBack(key, runId){
-    const a = relApp(key), h = a.history.find(x => x.run_id === runId);
-    const q = `Roll back ${h.title} on ${a.name}?\n\nThis removes:\n${h.removes.map(u => `  #${u.number} ${u.title}`).join('\n') || '  (no PR under the app paths)'}\n\nIt re-runs the production deploy of ${h.target_sha.slice(0, 10)}, which then waits for your approval in GitHub like any production deploy.`
-      + (h.warnings.length ? `\n\nWarnings:\n${h.warnings.map(w => '  ⚠ ' + w).join('\n')}` : '');
-    postRelease('rollback', a, runId, q, 'Start rollback');
-  }
-  // Hovering a release button marks the PRs that ship together: that PR and every older one.
-  document.addEventListener('mouseover', e => {
-    const b = e.target.closest('#rellist button'); if (!b) return;
-    const card = b.closest('.rel'), a = relApp(card.dataset.app);
-    card.querySelectorAll('.relpr').forEach(r => r.classList.toggle('ships',
-      b.dataset.latest ? a.latest_ships.includes(a.prs[+r.dataset.i].sha) : +r.dataset.i >= +b.dataset.upto));
-  });
-  document.addEventListener('mouseout', e => {
-    const b = e.target.closest('#rellist button'); if (b) b.closest('.rel').querySelectorAll('.relpr.ships').forEach(r => r.classList.remove('ships'));
-  });
   async function freePorts(){
     if (!(await confirm('Stop the stale development servers listed here?', 'Free ports'))) return;
     const result = await perform('freeports', 'Stopping…', '/freeports');
     if (result) await alert(result.text);
   }
-  // The grid's resolved tracks follow the actual panel width. Keep every link for lightbox navigation.
-  function fitReviewShots(button){
-    const grid = button.previousElementSibling;
-    const tracks = getComputedStyle(grid).gridTemplateColumns;
-    if (!tracks || tracks === 'none') return;
-    const columns = tracks.split(' ').length;
-    const expanded = button.getAttribute('aria-expanded') === 'true';
-    const extra = grid.children.length - columns;
-    [...grid.children].forEach((a, i) => { a.hidden = !expanded && i >= columns; });
-    button.hidden = extra <= 0;
-    if (extra > 0) button.textContent = expanded ? 'Show first row' : 'Show ' + extra + ' more';
-  }
   const renderReviewCheck = reviewCheck(fetch);
 
-  const reviewGridObserver = new ResizeObserver(entries => {
-    for (const {target, contentRect} of entries)
-      if (contentRect.width && target.isConnected) fitReviewShots(target.nextElementSibling);
-  });
-  function shotTiles(project, item){
-    return (item._shots || []).map(file => {
-      const url = '/shot?f=' + encodeURIComponent(`${project.id}/screenshots/${item.Item}/${file}`);
-      const caption = esc(file.split('/').pop().replace(/\.\w+$/, '').replace(/^\d+[-_]/, '').replace(/[-_]/g, ' '));
-      return `<a href="${url}" data-cap="${caption}"><img loading="lazy" ${shotAttribute}="${url}" alt="${caption}">`
-        + `<span>${caption}</span></a>`;
-    }).join('');
-  }
-  function shotHeading(item){
-    return ['Screenshots', item._shots.length, item._shot_run && esc(item._shot_run.replace('run-', 'run ')),
-      item._shot_pending && 'a new run is being taken'].filter(Boolean).join(' · ');
-  }
-  function reviewGuide(r){
-    if (!r.guide) return '<p class="muted">The short summary of the PR comes in a minute.</p>';
-    // Order for reading: what the PR changes, then my take, then the rest; the top title and header lines are dropped.
-    const body = r.guide.replace(/^(Test here|Simulator):.*\n+/gm, '');
-    const parts = body.split(/^(?=## )/m), head = parts[0].startsWith('## ') ? '' : parts.shift();
-    const rank = t => /^## What (the PR )?change/i.test(t) ? 0 : /^## (My take|First look)/i.test(t) ? 1 : 2;
-    const ordered = parts.map((t, i) => [rank(t), i, t]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]).join('');
-    const html = renderMarkdown(ordered.replace(/^## My take \(for [^)]*\)/m, '## My take'));
-    const box = document.createElement('div'); box.innerHTML = html;
-    // `path/file.ts:123` -> that line on the PR head
-    box.querySelectorAll('code').forEach(c => { const m = c.textContent.match(/^([\w./@()\[\]-]+\.[a-z]{1,5}):(\d+)(?:-(\d+))?$/); if (m && r.head) { const a = document.createElement('a'); a.href = `${ghBase(r.repo)}/blob/${r.head}/${m[1]}#L${m[2]}${m[3] ? '-L' + m[3] : ''}`; a.target = '_blank'; c.replaceWith(a); a.appendChild(c); } });
-    return box.innerHTML;
-  }
-  // Plain words for the review phase the dispatcher writes on the board.
-  function reviewStatus(phase){
-    const t = String(phase || '').toUpperCase();
-    if (/READY/.test(t)) return 'ready for you';
-    if (/QA|TEST|REDO/.test(t)) return 'agent is testing';
-    if (/PREPAR|QUEUED|SETUP|START/.test(t)) return 'preparing';
-    if (/DONE/.test(t)) return 'done';
-    if (/APPROVED/.test(t)) return '';  // the ✓ Approved badge already says it
-    return words(t);
-  }
-  function sinceVerdict(guide){
-    const m = String(guide || '').match(/^Recheck:\s*(.+)$/m);
-    if (!m) return '<div class="m">The agent is judging whether a re-check is worth it…</div>';
-    const worth = /worth/i.test(m[1]) && !/not needed/i.test(m[1]);
-    return `<div class="verdict ${worth ? 'bad' : 'ok'}">${worth ? '⟳ Re-check: ' : '✓ No re-check needed: '}${esc(m[1].replace(/^(worth it|not needed)\s*[—-]\s*/i, ''))}</div>`;
-  }
-  function renderReviews(rev){
-    const items = rev ? rev.items.filter(it => !/DONE/.test(it.Phase || '')) : [];
-    const el = document.getElementById('revlist');
-    reviewGridObserver.disconnect();
-    const full = new Set([...el.querySelectorAll('.review-more[aria-expanded="true"]')].map(b => b.closest('details').dataset.k));
-    const open = new Set([...el.querySelectorAll('details[open]')].map(x => x.dataset.k));
-    const closed = new Set([...el.querySelectorAll('details:not([open])')].map(x => x.dataset.k));
-    const notes = Object.fromEntries([...el.querySelectorAll('textarea[data-n]')].map(t => [t.dataset.n, t.value]));
-    el.innerHTML = items.length ? items.map(it => {
-      const r = it._review || {}, n = r.number || String(it.PR || '').match(/\d+/)?.[0] || '';
-      const ph = String(it.Phase || '').match(/[A-Z_]{4,}/)?.[0] || it.Phase || '';
-      const url = prUrl(n, rev.repo), sent = results.get(approveKey(n, r.head)), approved = r.approved || sent?.ok;
-      const shots = shotTiles(rev, it);
-      const files = (r.files || []).map(f => `<div><a href="${url}/files" target="_blank">${esc(f.path)}</a> <span class="add">+${f.add}</span> <span class="del">-${f.del}</span></div>`).join('');
-      const det = (k, title, body) => `<details data-k="${n}-${k}" ${open.has(n + '-' + k) || (k === 'shots' && !closed.has(n + '-' + k)) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
-      const expanded = open.has(n + '-all') || ((!r.approved || r.since) && !closed.has(n + '-all'));
-      return `<details class="card rev ${approved ? 'done' : ''}" data-k="${n}-all" ${expanded ? 'open' : ''}><summary class="revsum">
-        <div class="revhead"><div><div class="t">${approved ? '<span class="pill p-ok appr">✓ Approved</span> ' : ''}${r.since ? `<span class="pill p-warn appr">changed since your approval</span> ` : ''}${esc(r.title || it['Last event'] || it.Item)}</div>
-          <div class="m">${esc(r.author || '')} · ${esc(it.Issues || '')} · ${esc(r.branch || '')} · +${r.additions ?? '?'} −${r.deletions ?? '?'} in ${(r.files || []).length} files · ${esc(it.Ports || '')}</div></div>
-          ${reviewStatus(it.Phase) ? `<span class="pill ${/READY/.test(ph) ? 'p-ok' : 'p-warn'}">${esc(reviewStatus(it.Phase))}</span>` : ''}</div></summary>
-        <div class="acts">${it._human && (it._human.url || (it._human.simulators || []).length) ? humanTestLinks(rev, it) : ''}
-          <a class="pill p-info" href="${url}" target="_blank">PR #${esc(n)} ↗</a><a class="pill p-info" href="${url}/files" target="_blank">Files changed ↗</a>${orcaLink(it._path)}${talkLinks(lastData, rev, it)}</div>
-        ${shots ? det('shots', shotHeading(it), `<div class="shots">${shots}</div><button type="button" class="review-more" hidden aria-expanded="${full.has(n + '-shots')}"></button>`) : (it._shot_pending ? '<p class="muted">Screenshots are being taken…</p>' : '')}
-        ${r.since ? `<div class="since"><b>Changed since your approval</b> · <a href="${linkTarget(r.since.url)}" target="_blank">diff since approval ↗</a>${sinceVerdict(r.guide)}
-          <div class="files">${r.since.commits.map(c => `<div>${esc(c.sha)} ${c.merge ? '<span class="m">merged the base branch into the branch (no own change)</span>' : esc(c.title)} <span class="m">${esc(c.author || '')}</span></div>`).join('')}</div>
-          <div class="files m">${r.since.files.map(f => `${esc(f.path)} <span class="add">+${f.add}</span> <span class="del">-${f.del}</span>`).join('<br>')}</div></div>` : ''}
-        ${det('guide', 'Review guide', `<div class="guide">${reviewGuide(r)}</div>`)}
-        ${files ? det('files', `Changed files · ${(r.files || []).length}`, `<div class="files">${files}</div>`) : ''}
-        <div class="approve">${approved ? '<span class="pill p-ok">✓ You approved this PR</span>' : `<textarea data-n="${n}" data-head="${esc(r.head)}" placeholder="Optional comment with the approval">${esc(notes[n] || '')}</textarea><button ${sent?.busy ? 'disabled' : ''}>✓ Approve on GitHub</button>${resultState(approveKey(n, r.head))}`}</div>
-      </details>`;
-    }).join('') : '<div class="card muted">No review requests right now. When a teammate asks you to review a PR, it shows here.</div>';
-    el.querySelectorAll('.review-more').forEach(b => reviewGridObserver.observe(b.previousElementSibling));
-  }
-  const approveKey = (n, head) => `approve:${n}:${head}`;
-  async function approvePr(box){
-    const field = box.querySelector('textarea'), {n, head} = field.dataset, note = field.value;
-    if (!(await confirm(`Approve PR #${n} on GitHub as you?`, 'Approve on GitHub'))) return;
-    const result = await perform(approveKey(n, head), 'approving…', `/approve?item=review-${n}`, {note, head});
-    if (result?.ok) document.querySelector(`.rev[data-k="${n}-all"]`)?.removeAttribute('open');
-  }
   document.addEventListener('click', e => {
     const a = e.target.closest('.views a'); if (!a) return;
     e.preventDefault(); localStorage.setItem('view', a.dataset.view); redraw();
   });
 
   const NEED_LABEL = {phase: '', deploy: 'deploy approval', deploy_failed: 'deploy failed', ask: 'Decision', watchdog: 'watchdog'};
-  function needLink(link){
-    if (!allowedUrl(link)) return '';
-    // Requests can store a path relative to the Mission Control home or an absolute path.
-    const file = link.match(/^(?:\.\/|\/(?!\/)(?:.*\/)?)?projects\/([^/]+)\/(board\.md|plans\/[^/]+\.md)$/);
-    if (file) {
-      const [, project, path] = file;
-      if (path === 'board.md') return `<a class="lnk" href="#${encodeURIComponent(project)}">View project</a>`;
-      return `<a class="lnk" href="/plan?f=${encodeURIComponent(project + '/' + path)}" target="_blank">View plan ↗</a>`;
-    }
-    if (!link.startsWith('/')) return webLink(link);
-    return `<a class="lnk" href="${esc(link)}" title="${esc(link)}" target="_blank">${esc(link.split('/').pop())} ↗</a>`;
-  }
-  function readableTitle(text){
-    return String(text || '').replace(/^(?:feat|fix|perf|style|test|refactor|docs|build|chore|ci|revert)(?:\([^)]*\))?!?:\s*/i, '')
-      .replace(/^\[[A-Z]+-\d+\]\s*|\s*\[[A-Z]+-\d+\]$/g, '').replace(/^./, c => c.toUpperCase());
-  }
-  function boardKeys(p, it){
-    const keyRe = new RegExp(((REPOS[p.repo] || {}).tracker || {}).key_pattern || '[A-Z][A-Z0-9]*-\\d+', 'g');
-    return [...new Set(String(it.Issues || '').match(keyRe) || [])];
-  }
-  function trackerIssues(p, linked){
-    if (linked) {
-      const rows = new Map();
-      for (const it of p.items) for (const key of boardKeys(p, it)) {
-        if (!rows.has(key)) rows.set(key, taskTitle(p, it));
-      }
-      return [...rows].map(([key, title]) => `<div class="issue">${issueLink(key, 'k', p.repo)}<span class="ti">${esc(title)}</span></div>`).join('')
-        || '<div class="empty">No issues linked on this board.</div>';
-    }
-    return p.issues === null ? '<div class="empty">The tracker cannot be read now.</div>'
-        : (p.issues || []).map(i => `<div class="issue ${['DONE', 'CANCELED'].includes(i.state) ? 'done' : ''}"><a class="k" href="${linkTarget(i.url)}" target="_blank">${esc(i.key)}</a>
-        <span class="ti">${esc(i.title)}</span>${issuePill(i.state)}</div>`).join('') || '<div class="empty">No issues in the tracker project.</div>';
-  }
-  function sessionActivity(it){
-    if (!it._session) return '';
-    const {at, state} = it._session;
-    const time = new Date(at).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
-    const label = state === 'running' ? 'Agent working' : 'Last agent activity';
-    return `<div class="latest">${label} · ${esc(time)}${it._session.newer ? ' · Newer than board update' : ''}</div>`;
-  }
-  function taskTitle(project, item){
-    const keys = boardKeys(project, item);
-    const issue = project.issues?.find(i => keys.includes(i.key));
-    const number = String(item.PR || '').match(/#(\d+)/)?.[1];
-    const pr = project.prs.find(p => String(p.number) === number);
-    return readableTitle(issue?.title || item._review?.title || pr?.title || item.Item.replace(/[-_]+/g, ' '));
-  }
   function needHtml(d, e){
     const p = d.projects.find(x => x.id === e.project), it = p && p.items.find(x => x.Item === e.item);
     const state = e.phase ? words(e.phase) : NEED_LABEL[e.kind];
@@ -798,101 +257,13 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       document.getElementById('projects').innerHTML = '<div class="empty card">No active work. Released items are in History.</div>';
       return;
     }
-    document.getElementById('projects').innerHTML = d.projects.filter(p => p.id === current).map(p => {
-      const used = new Set();
-      const prByNum = Object.fromEntries(p.prs.map(pr => [String(pr.number), pr]));
-      const cards = p.items.filter(it => !it._in_history && it._phase.phase !== 'DONE').map(it => {
-        const ph = it._phase;
-        const agents = p.workers.filter(w => w.item === it.Item);
-        agents.forEach(w => used.add(w.id));
-        const prs = [...String(it.PR || '').matchAll(/#(\d+)\b/g)].map(m => m[1]);
-        const prHtml = prs.map(n => {
-          const pr = prByNum[n];
-          const rel = pr?.release;
-          const relPill = rel ? `<a class="relbtn ${rel.state === 'failed' ? 'bad' : ''}" href="${linkTarget(rel.url)}" target="_blank">${rel.state === 'releasing' ? SPIN : '<span class="dot"></span>'}${rel.state === 'failed' ? 'Release failed — open the deploy run' : rel.state === 'approval' ? 'Prod deploy waits for your approval — approve it' : 'Releasing — watch the deploy'} ↗</a>` : '';
-          return `<div class="pr"><a class="pill p-info" href="${prUrl(n, p.repo)}" target="_blank">PR #${n} ↗</a>${pr ? prPills(pr) : ''}</div>${pr && pr.title ? `<a class="prtitle" href="${prUrl(n, p.repo)}" target="_blank">${esc(pr.title)}</a>` : ''}${relPill}`;
-        }).join('') || '<div class="empty">No PR yet.</div>';
-        const issues = boardKeys(p, it);
-        const issueHtml = issues.map(k => issueLink(k, undefined, p.repo)).join(' ');
-        const agentHtml = agents.map(w => `<div class="agent"><span class="ad ${w.live === 'live' ? 'live' : 'other'}"></span>
-          <div style="flex:1"><div class="t">${esc(w.title.split(':').slice(1).join(':').trim() || w.title)}</div><div class="w">${w.idle ? 'idle (kept)' : esc(w.live)}</div></div>${agentLink(w)}</div>`).join('')
-          || '<div class="empty">No agent running.</div>';
-        const ws = String(it.Worktree || it['Orca workspace (branch)'] || '').split('/').pop();
-        const st = stageIndex(ph.phase);
-        const finished = st === STAGES.length - 1;
-        const early = st >= 0 && st <= 1;
-        const plans = it._plans || [];
-        const show = {
-          pr: !early || prs.length > 0,
-          agents: !finished && agents.length > 0,
-          plans: plans.length > 0,
-          tracker: !finished && issues.length > 0 && (early || ph.side),
-          shots: (it._shots || []).length > 0,
-          wait: !finished,
-          ws: !finished,
-        };
-        return `<div class="box">
-          <div class="top"><span class="name" data-item="${esc(it.Item)}" title="${esc(it.Item)}">${esc(taskTitle(p, it))}</span>${phasePill(it.Phase, ph)}${costPill(it._cost)}<span style="margin-left:auto">${orcaLink(it._path)}</span></div>
-          ${pipeline(ph, it)}
-          ${ph.phase === 'OWNER_TRY' ? humanTestLinks(p, it) : ''}
-          ${show.wait ? `<div class="wait">${linkify(it['Waiting for'])}</div>` : ''}
-          ${show.wait && it._latest ? `<div class="latest"><time>${esc(it._latest.at.startsWith(new Date().toLocaleDateString('sv')) ? it._latest.at.slice(11) : it._latest.at.slice(5, 10).replace('-', '.') + ' ' + it._latest.at.slice(11))}</time> ${linkify(it._latest.text.slice(0, 280))}</div>` : ''}
-          ${show.wait ? sessionActivity(it) : ''}
-          ${(it.ship_blockers || []).length ? `<div class="blockers" title="${esc((it.label_blockers || []).length ? 'Not labelled: ' + it.label_blockers.join('; ') : '')}"><b>Not queued yet:</b> ${it.ship_blockers.map(esc).join(' · ')}</div>` : ''}
-          ${show.pr ? `<div class="sub"><h4>Pull request</h4>${prHtml}</div>` : ''}
-          ${show.agents ? `<div class="sub"><h4>Agents</h4>${agentHtml}</div>` : ''}
-          ${show.shots ? `<details class="sub shotbox" data-sk="${esc(p.id + '/' + it.Item)}" ${SHOTS_CLOSED.has(p.id + '/' + it.Item) ? '' : 'open'}><summary><h4>${shotHeading(it)}</h4></summary><div class="shots">${shotTiles(p, it)}</div></details>` : ''}
-          ${show.plans ? `<div class="sub"><h4>Plans and reviews</h4><div class="plans">${(it._plans || []).map(f => `<a class="pill sp" href="/plan?f=${encodeURIComponent(p.id + '/plans/' + f)}" target="_blank">${esc(f.replace(String(it.Item) + '-', '').replace(/\.md$/, ''))} ↗</a>`).join('')}</div></div>` : ''}
-          ${show.tracker ? `<div class="sub"><h4>Issues</h4><div>${issueHtml}</div></div>` : ''}
-          ${show.ws && ws ? `<div class="ws">workspace · ${esc(ws.slice(0, 60))}</div>` : ''}
-        </div>`;
-      }).join('') || '<div class="empty">No items.</div>';
-      const others = p.workers.filter(w => !used.has(w.id));
-      const othersHtml = others.length ? `<h2 style="margin-top:16px">Other agents</h2><div class="card">${others.map(w => `<div class="agent"><span class="ad ${w.live === 'live' ? 'live' : 'other'}"></span><div style="flex:1"><div class="t">${esc(w.title)}</div><div class="w">${esc(w.workspace)} · ${esc(w.live)}</div></div>${agentLink(w)}</div>`).join('')}</div>` : '';
-      const linked = p.issues === null && !p.tracker_project && !p.tracker_url;
-      const logHtml = [...p.log].reverse().map(l => {
-        const m = l.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})?\s*(.*)$/);
-        return `<li>${m && m[2] ? `<time>${m[2]}</time>` : ''}${linkify(m ? m[3] : l)}</li>`;
-      }).join('');
-      return `<div class="project">
-        <div class="boxes">${cards}</div>
-        ${othersHtml}
-        <div class="grid" style="margin-top:16px">
-          <div><h2>Recent activity</h2><ul class="log">${logHtml}</ul></div>
-          <div><h2>${linked ? 'Issues on this board' : 'All tracker issues'}</h2><div class="card issues">${trackerIssues(p, linked)}</div></div>
-        </div></div>`;
-    }).join('');
+    document.getElementById('projects').innerHTML = projectHtml(d.projects.find(p => p.id === current));
   }
 
   window.addEventListener('hashchange', () => {
     localStorage.setItem('project', decodeURIComponent(location.hash.slice(1)));
     redraw();
   });
-  // A refresh rebuilds the page: keep what the owner is typing (text, focus, cursor) in every note box.
-  function fieldKey(f){
-    const box = f.closest('[data-need]');
-    return box ? 'resolve:' + box.dataset.need : f.dataset.n ? 'note:' + f.dataset.n : null;
-  }
-  const drafts = new Map();
-  function keepTyping(render){
-    let focus = null;
-    document.querySelectorAll('input[type=text], textarea').forEach(f => {
-      const k = fieldKey(f); if (!k) return;
-      if (f.value) {
-        if (!f.closest('[data-changed]')) drafts.set(k, {value: f.value, revision: f.closest('.resolve')?.dataset.revision});
-      } else drafts.delete(k);
-      if (f === document.activeElement) focus = {k, start: f.selectionStart, end: f.selectionEnd};
-    });
-    render();
-    document.querySelectorAll('input[type=text], textarea').forEach(f => {
-      const k = fieldKey(f); if (!k) return;
-      const draft = drafts.get(k), box = f.closest('.resolve');
-      if (draft && !f.value) f.value = draft.value;
-      if (box && draft && draft.revision !== box.dataset.revision) box.dataset.changed = 'true';
-      if (box) replyState(box);
-      if (focus && focus.k === k) { f.focus(); f.setSelectionRange(focus.start, focus.end); }
-    });
-  }
   // Links that only make Orca open something (agent terminal, workspace, simulator, test tab) run in the
   // background: no new tab is left behind.
   document.addEventListener('click', e => {
@@ -918,8 +289,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
       const d = await r.json();
       if (pageVersion && d.version && d.version !== pageVersion && location.reload) { location.reload(); return; }
       pageVersion ||= d.version;
-      if (d.phase_table) { PHASES = d.phase_table.order;
-        DRIVERS = Object.fromEntries(d.phase_table.steps.map(st => [st.name, st.driver])); }
+      if (d.phase_table) setTable(d.phase_table);
       for (const key of answered) {
         if (!(d.needs || []).some(e => needKey(e) === key)) answered.delete(key);
       }
