@@ -10,7 +10,7 @@ import re
 import shutil
 import time
 
-from lib import atomic, build, config, cost, gh, machine, orca, phases, proc, projects, shipping, snapshot, usage, workspaces
+from lib import atomic, build, closing, config, cost, gh, machine, orca, phases, proc, projects, shipping, snapshot, usage, workspaces
 
 
 class State:
@@ -243,7 +243,7 @@ def review_approved(t):
                 t.tell(f'{name}: the owner approved; autopilot stopped {", ".join(results)}. Workspace, guide and shots kept.')
 
 
-# --- duty 2: PR merged or closed -------------------------------------------------------------------------------
+# --- duty: finished item -------------------------------------------------------------------------------------
 
 def delete_review_files(project, name):
     for path in (project.path(f'plans/{name}.md'), project.path(f'screenshots/{name}')):
@@ -253,106 +253,48 @@ def delete_review_files(project, name):
             os.remove(path)
 
 
-def select_cleanup(numbers, states, path, branch, busy):
-    """Decide for one item: ('free', pr) | ('wait', why) | ('gone', why) | (None, None) when a PR is still open.
-
-    states: pr_state per number (None = read failed). busy: ids of workers still running in the workspace."""
-    if any(s is None for s in states):
-        return 'wait', 'GitHub read failed'
-    if not numbers or any(s['state'] not in ('MERGED', 'CLOSED') for s in states):
-        return None, None
-    if not path:
-        return 'gone', 'PR merged or closed; no Orca workspace left (bin/cleanup handles other worktrees)'
-    if busy:
-        return 'wait', f"worker {', '.join(busy)} still runs there"
-    own = [{**s, 'number': n} for n, s in zip(numbers, states) if s.get('headRefName') == branch]
-    if not own:
-        return 'wait', f'no PR on the row is from the workspace branch {branch}'
-    return 'free', own[-1]
-
-
 def stacks_to_stop(stacks, path):
     """Slot numbers are reused. Only the compose working directory establishes ownership."""
     return sorted({s['name'] for s in stacks if s.get('compose') and workspaces.inside(s['folder'], path)})
 
 
-def pr_closed(t):
-    """Any project: when every PR of an item is merged or closed, free the machine (servers, stacks, workspace)."""
-    duty = 'pr_closed'
+def close_finished(t):
+    """Free the machine when an item is finished: every PR merged or closed, or phase DONE without a PR."""
+    duty = 'close_finished'
+    open_items = [i for _, i in t.items() if i['_phase']['phase'] != 'DONE']
     for project, item in t.items():
-        with t.attempt('pr_closed', project, item):
-            name, path = item.get('Item', ''), item['_path']
-            numbers = projects.pr_numbers(item)
-            key = f'freed:{project.repo.github}:{project.id}:{name}:{path}'
-            if not numbers or t.is_done(key):
+        with t.attempt(duty, project, item):
+            name, path, numbers = item.get('Item', ''), item['_path'], projects.pr_numbers(item)
+            done = item['_phase']['phase'] == 'DONE'
+            if not path or not (numbers or done) or any(i['_path'] == path and i is not item for i in open_items):
                 continue
             if str(item.get('Phase') or '').strip().startswith('OWNER_TRY'):
                 continue  # the owner is still trying it: keep its servers and workspace
-            if path and t.snap.failed('worktrees', 'workers:'):
-                t.skip(project.id, name, duty, key, 'Orca read failed')
-                continue
-            busy = [w['id'] for w in item_workers(t, project, item) if workspaces.running(w)] if path else []
-            verdict, detail = select_cleanup(numbers, [t.pr(n, project) for n in numbers], path, t.snap.branch(path), busy)
-            if verdict == 'gone':
-                t.note(project.id, name, duty, detail)
-            elif verdict == 'wait':
+            key = f'freed:{project.repo.github}:{project.id}:{name}:{path}'
+            verdict, detail = closing.finished(item, [t.pr(n, project) for n in numbers], t.snap.branch(path))
+            if verdict == 'wait':
                 t.skip(project.id, name, duty, key, detail)
-            elif verdict == 'free':
-                free_item(t, project, item, detail, key)
+            elif verdict == 'close':
+                close_workspace(t, project, item, detail, key)
 
 
-IDLE_AGENT_S = 30 * 60
-
-
-def terminal_idle(term, now_ms):
-    """A known agent must have finished its turn. Unknown shells require a full quiet period."""
-    quiet_ms = now_ms - (term.get('lastOutputAt') or now_ms)
-    if term.get('agentIdentity'):
-        return quiet_ms >= 120_000 and orca.terminal_agent_state(term) == 'done'
-    return quiet_ms >= IDLE_AGENT_S * 1000
-
-
-def agents_idle(path, now_ms=None, chats=()):
-    """True when every Orca terminal of the workspace is idle: a merged item's agent is then done.
-    With no terminal and no chat, an agent process there is not Orca's: not idle."""
-    now_ms = now_ms or time.time() * 1000
-    terms = [x for x in orca.terminals() if workspaces.inside(x.get('worktreePath') or '', path)]
-    return bool(terms or chats) and all(terminal_idle(x, now_ms) for x in terms)
-
-
-def finished_chats(t, path, sessions):
-    """Dispatch ids that close every chat of the workspace, or None when a chat works or is not ours to close."""
-    workers = workspaces.open_workers(all_workers(t), path, sessions, [])
-    ours = {s['orcaSessionId']: w['id'] for w, s in workers if workspaces.settled(w)}
-    chats = [s for s in sessions if s.get('kind') != 'terminal']
-    quiet = all(time.time() * 1000 - (s.get('updatedAt') or 0) >= 120_000 for s in chats)
-    if not quiet or any(s.get('orcaSessionId') not in ours for s in chats):
-        return None
-    return [ours[s['orcaSessionId']] for s in chats]
-
-
-def free_item(t, project, item, pr, key):
-    duty, name, path = 'pr_closed', item.get('Item', ''), item['_path']
-    branch = t.snap.branch(path)
+def close_workspace(t, project, item, pr, key):
+    """Close the workspace with its agent, servers and stacks. Keep it, and say why, when work could be lost."""
+    duty, name, path = 'close_finished', item.get('Item', ''), item['_path']
     review = project.id == 'REVIEWS'
-    if not branch or not os.path.isdir(path):
-        t.skip(project.id, name, duty, key, 'workspace or branch missing')
-        return
-    if review and name != f"review-{pr['number']}":
-        t.skip(project.id, name, duty, key, 'review row does not match the closed PR')
-        return
-    verdict, why = machine.safe_verdict(path, branch, pr, project.repo.base)
-    if verdict != 'SAFE':
-        t.skip(project.id, name, duty, key, f'worktree kept: {why}')
-        return
-    sessions = orca.workspace_agents(path)
-    chats = finished_chats(t, path, sessions)
-    if chats is None or any(a.get('state') != 'done' for a in sessions):
-        t.skip(project.id, name, duty, key, 'worktree kept: an Orca session still owns this workspace')
-        return
-    close_idle = bool(sessions or machine.agents_in(path))
-    if close_idle and not agents_idle(path, chats=chats):
-        t.skip(project.id, name, duty, key, 'worktree kept: an agent session still works in it')
+    done = item['_phase']['phase'] == 'DONE'
+
+    def blocked():
+        verdict, why = machine.safe_verdict(path, pr, project.repo.base, done)
+        if verdict != 'SAFE':
+            if t.apply and t.state.skips.get(key) != why:
+                t.tell(f'{name} is finished but its workspace {path} stays open: {why}. Resolve it or ask the owner; '
+                       'never force the removal.')
+            return why
+        return closing.agent_at_work(path)
+
+    if why := blocked():
+        t.skip(project.id, name, duty, key, why)
         return
     reads = machine_reads(t, project, item, duty, key)
     if reads is None:
@@ -360,47 +302,38 @@ def free_item(t, project, item, pr, key):
     servers_all, stacks = reads
     servers = machine.servers_in(path, servers_all)
     downs = stacks_to_stop(stacks, path)
+    reason = f"PR #{pr['number']} {pr['state'].lower()}" if pr else 'item DONE'
     if not t.apply:
-        planned = ['close the idle agent and terminals'] if close_idle else []
-        planned.extend(f"stop server pid {s['pid']}" for s in servers)
+        planned = [f"stop server pid {s['pid']}" for s in servers]
         planned.extend(f"docker compose -p {d} down{' -v' if review else ''}" for d in downs)
-        planned.extend([f'orca worktree rm {path}', f'git branch -D {branch}'])
+        planned.append(f'close the workspace {path} with its idle agent and terminals')
         if review:
             planned.append(f'delete plans/{name}.md and screenshots/{name}/ and mark DONE')
-        t.plan(project.id, name, duty, f"PR {pr['state'].lower()}: " + '; '.join(planned))
+        t.plan(project.id, name, duty, f"{reason}: " + '; '.join(planned))
         return
-    results = []
-    if close_idle:
-        for dispatch in chats:
-            orca.worker_release(dispatch)
-        orca.terminals_close(path)
-        time.sleep(3)
-        results.append('idle agent and terminals closed')
-    # Recheck after slow machine reads and terminal shutdown, before touching services or data.
-    if orca.workspace_agents(path) or machine.agents_in(path):
-        t.skip(project.id, name, duty, key, 'worktree kept: an agent still owns the workspace')
+    if why := blocked():  # the machine reads take a while: look again before the first change
+        t.skip(project.id, name, duty, key, why)
         return
-    verdict, why = machine.safe_verdict(path, branch, pr, project.repo.base)
-    if verdict != 'SAFE':
-        t.skip(project.id, name, duty, key, f'worktree kept: {why}')
-        return
-    results.extend(stop_servers(servers))
+    results = stop_servers(servers)
     for down in downs:
         machine.compose_down(down, volumes=review)
         results.append(f'{down} down')
+    if why := closing.command_running(path):
+        t.skip(project.id, name, duty, key, why)
+        return
+    branch = t.snap.branch(path)
     orca.worktree_rm(path)
-    results.append('workspace removed')
+    results.append('workspace closed')
     if branch and machine.delete_branch(branch, project.repo.checkout).returncode == 0:
-        results.append(f'branch {branch} deleted')
+        results.append(f'local branch {branch} deleted')
     if review:
-        if not projects.set_phase(project.path('board.md'), name, f"DONE (PR {pr['state'].lower()}; autopilot cleaned)", expected=item):
+        if not done and not projects.set_phase(project.path('board.md'), name, f'DONE ({reason}; autopilot cleaned)', expected=item):
             t.skip(project.id, name, duty, key, 'review row changed, kept guide and screenshots')
             return
         delete_review_files(project, name)
         results.append('guide, screenshots deleted; row DONE')
-    t.mark(key)
     t.event(project.id, name, duty, 'free the machine', '; '.join(results))
-    t.tell(f"{name}: PR {pr['state'].lower()}; autopilot freed the machine ({'; '.join(results)}).")
+    t.tell(f"{name}: {reason}; autopilot freed the machine ({'; '.join(results)}).")
 
 
 # --- duty: one open agent per item -----------------------------------------------------------------------------
@@ -630,7 +563,7 @@ def usage_cap(t):
 
 # --- tick ------------------------------------------------------------------------------------------------------
 
-DUTIES = {'repair_phases': repair_phases, 'review_approved': review_approved, 'pr_closed': pr_closed,
+DUTIES = {'repair_phases': repair_phases, 'review_approved': review_approved, 'close_finished': close_finished,
           'label_and_queue': label_and_queue, 'release': release, 'item_agent': item_agent, 'setup_tabs': setup_tabs,
           'budget': budget, 'usage_cap': usage_cap}
 
@@ -640,9 +573,7 @@ def send_tells(t):
     if not tells:
         return
     try:
-        result = orca.send(orca.dispatcher_target(), 'AUTOPILOT (automatic, facts): ' + ' | '.join(tells))
-        if not result.get('accepted'):
-            raise orca.OrcaError('dispatcher input acceptance unconfirmed')
+        orca.send(orca.dispatcher_target(), 'AUTOPILOT (automatic, facts): ' + ' | '.join(tells))
         t.state.pending_tells = []
     except orca.OrcaError as error:
         t.state.pending_tells = tells[-20:]

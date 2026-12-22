@@ -101,7 +101,7 @@ class Reminders(unittest.TestCase):
         self.cap = self.enterContext(mock.patch.object(autopilot, 'State')).return_value
         self.cap.cap_on = False
         self.notify = self.enterContext(mock.patch.object(w, 'notify'))
-        self.send = self.enterContext(mock.patch.object(w.orca, 'send', return_value={'accepted': True}))
+        self.send = self.enterContext(mock.patch.object(w.orca, 'send'))
         self.enterContext(mock.patch.object(w, 'dispatcher_problems', return_value=({}, 'terminal')))
         self.problems = self.enterContext(mock.patch.object(w, 'problems'))
         self.key = 'unknown-phase:P:x'
@@ -123,7 +123,7 @@ class Reminders(unittest.TestCase):
         self.send.assert_not_called()
         self.assertFalse(self.wait.wake_for_watchdog())
         self.cap.cap_on = False
-        self.send.return_value = {'accepted': False}
+        self.send.side_effect = self.w.orca.Refused('no')
         self.assertEqual(self.tick(True)['sent'], 0)
         self.send.side_effect = self.w.orca.OrcaError('offline')
         self.assertEqual(self.tick(True)['sent'], 0)

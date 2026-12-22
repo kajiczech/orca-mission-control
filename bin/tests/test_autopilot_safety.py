@@ -1,5 +1,4 @@
 """Exercise the actual duties with isolated boards and fake external tools."""
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -7,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from lib import autopilot as auto, config, gh, machine, orca, proc, projects, shipping, usage
+from lib import autopilot as auto, closing, config, gh, machine, orca, proc, projects, shipping, usage
 from tests.test_decisions import facts, HEAD
 
 
@@ -22,15 +21,14 @@ class Duties(unittest.TestCase):
         self.snap.branch.return_value = 'feature'
         self.snap.failed.return_value = False
         self.tick = auto.Tick(True, self.state, self.snap)
-        self.use(gh, 'pr_state', {'state': 'MERGED', 'headRefName': 'feature'})
+        self.use(gh, 'pr_state', {'state': 'MERGED', 'headRefName': 'feature', 'number': 42})
         self.servers = self.use(machine, 'listening_servers', [])
         self.stacks = self.use(machine, 'docker_stacks', [])
         self.safe = self.use(machine, 'safe_verdict', ('SAFE', 'merged'))
-        self.agents = self.use(machine, 'agents_in', [])
-        self.sessions = self.use(orca, 'workspace_agents', [])
+        self.at_work = self.use(closing, 'agent_at_work')
+        self.command = self.use(closing, 'command_running')
         self.stop = self.use(auto, 'stop_servers', [])
         self.down = self.use(machine, 'compose_down')
-        self.close = self.use(orca, 'terminals_close')
         self.rm = self.use(orca, 'worktree_rm')
         self.branch = self.use(machine, 'delete_branch', SimpleNamespace(returncode=0))
         self.run = self.use(proc, 'check', '')
@@ -59,7 +57,7 @@ class Duties(unittest.TestCase):
         return [self.project(n, n) for n in names]
 
     def assert_kept(self):
-        for action in (self.stop, self.down, self.close, self.rm, self.branch):
+        for action in (self.stop, self.down, self.rm, self.branch):
             action.assert_not_called()
         self.assertFalse(self.state.done)
 
@@ -69,47 +67,48 @@ class Duties(unittest.TestCase):
         self.stacks.return_value = [dict(name='review1', compose=True, folder=str(self.home / 'work/REVIEWS'))]
         self.safe.return_value = ('KEEP', 'uncommitted changes')
         for _ in range(2):
-            auto.pr_closed(self.tick)
+            auto.close_finished(self.tick)
         self.assert_kept()
         self.safe.return_value = ('SAFE', 'merged')
-        for session in [dict(kind='chat', state='done'), dict(kind='terminal', state='working')]:
-            self.sessions.return_value = [session]
-            auto.pr_closed(self.tick)
-            self.assert_kept()
-        self.sessions.return_value = []
-        self.agents.return_value = [71]
-        with mock.patch.object(auto, 'agents_idle', return_value=False):
-            auto.pr_closed(self.tick)
+        self.at_work.return_value = 'an agent works'
+        auto.close_finished(self.tick)
         self.assert_kept()
-        self.agents.return_value = []
+        self.at_work.return_value = None
         self.safe.side_effect = [('SAFE', 'merged'), ('KEEP', 'changed')]
-        auto.pr_closed(self.tick)
+        auto.close_finished(self.tick)
         self.assert_kept()
         self.assertIn('READY', Path(p.path('board.md')).read_text())
 
-    def test_cleanup_rechecks_sessions_and_stops_after_surviving_agent(self):
+    def test_running_command_keeps_the_workspace(self):
         self.repos('shop')
-        self.agents.return_value = [71]
-        with mock.patch.object(auto, 'agents_idle', return_value=True), mock.patch.object(auto.time, 'sleep'):
-            auto.pr_closed(self.tick)
-        self.close.assert_called_once()
-        self.stop.assert_not_called()
-        self.down.assert_not_called()
+        self.command.return_value = 'a command may still run'
+        auto.close_finished(self.tick)
         self.rm.assert_not_called()
+        self.command.return_value = None
+        auto.close_finished(self.tick)
+        self.rm.assert_called_once()
 
-    def test_merged_item_closes_its_own_finished_chat_and_frees_the_workspace(self):
+    def test_done_item_without_a_pr_closes_unless_an_open_item_shares_the_workspace(self):
+        shop, other = self.repos('shop', 'other')
+        item = shop.board.items[0]
+        item.update(PR='', _phase={'phase': 'BUILDING'})
+        other.board.items[0].update(PR='', _path=item['_path'])
+        auto.close_finished(self.tick)
+        item['_phase'] = {'phase': 'DONE'}
+        auto.close_finished(self.tick)
+        self.rm.assert_not_called()
+        other.board.items[0]['_phase'] = {'phase': 'DONE'}
+        auto.close_finished(self.tick)
+        self.rm.assert_called_with(item['_path'])
+        self.assertTrue(self.safe.call_args.args[3])
+
+    def test_dispatcher_hears_once_why_finished_work_stays(self):
         self.repos('shop')
-        path = str(self.home / 'work/shop')
-        self.snap.workers = {'shop': [dict(id='ctx', run='run', owned=True, session='s', tab='x', path=path, live='exited',
-                                           status='completed', release='retained', retained=True)]}
-        session = dict(kind='chat', state='done', orcaSessionId='s', updatedAt=1)
-        self.use(orca, 'terminals', [])
-        release = self.use(orca, 'worker_release')
-        self.sessions.side_effect = [[session], []]
-        with mock.patch.object(auto.time, 'sleep'):
-            auto.pr_closed(self.tick)
-        release.assert_called_once_with('ctx')
-        self.rm.assert_called_once_with(path)
+        self.safe.return_value = ('KEEP', 'uncommitted changes')
+        for _ in range(2):
+            auto.close_finished(self.tick)
+        self.assertEqual(len(self.tick.tells), 1)
+        self.assertIn('uncommitted changes', self.tick.tells[0])
 
     def test_closed_review_removes_only_its_own_files_and_marks_immediately(self):
         self.repos()
@@ -125,20 +124,18 @@ class Duties(unittest.TestCase):
             dict(name='review3', compose=True, folder=str(self.home / 'work/REVIEWS')),
             dict(name='review1', compose=True, folder='/another/workspace'),
         ]
-        auto.pr_closed(self.tick)
+        auto.close_finished(self.tick)
         self.down.assert_called_once_with('review3', volumes=True)
         self.rm.assert_called_once_with(str(self.home / 'work/REVIEWS'))
         self.branch.assert_called_once_with('feature', '/repo')
         self.assertTrue(sibling.exists())
         self.assertFalse(guide.exists() or shots.exists())
         self.assertIn('DONE', Path(p.path('board.md')).read_text())
-        self.assertEqual(json.loads(self.state.path.read_text())['done'], self.state.done)
-        self.assertTrue(self.state.done)
 
     def test_orca_failure_leaves_later_items_runnable(self):
         self.repos('one', 'two')
-        self.sessions.side_effect = [orca.OrcaError('unreadable'), [], []]
-        auto.pr_closed(self.tick)
+        self.at_work.side_effect = [orca.OrcaError('unreadable'), None, None]
+        auto.close_finished(self.tick)
         self.rm.assert_called_once_with(str(self.home / 'work/two'))
         self.assertIn('unreadable', self.tick.lines[0])
 
@@ -222,31 +219,8 @@ class Duties(unittest.TestCase):
 
 
 class CleanupGuards(unittest.TestCase):
-    def test_worktree_removal_never_forces_a_live_session(self):
-        with mock.patch.object(orca, 'workspace_agents', return_value=[{'state': 'done'}]), \
+    def test_worktree_removal_never_forces_a_working_session(self):
+        with mock.patch.object(orca, 'workspace_agents', return_value=[{'state': 'working'}]), \
              mock.patch.object(orca, 'call') as call, self.assertRaises(orca.OrcaError):
             orca.worktree_rm('/work/example')
         call.assert_not_called()
-
-    def test_git_guards(self):
-        ok = SimpleNamespace(returncode=0, stdout='')
-        bad = SimpleNamespace(returncode=1, stdout='')
-        failed = SimpleNamespace(returncode=128, stdout='')
-        local = SimpleNamespace(returncode=0, stdout='local')
-        tip = SimpleNamespace(returncode=0, stdout='tip')
-        merged = dict(number=4, state='MERGED', headRefOid='tip')
-        closed = dict(merged, state='CLOSED')
-        for results, branch, pr, expected in [
-            ([bad], 'feature', merged, 'KEEP'), ([local], 'feature', merged, 'KEEP'),
-            ([ok], None, merged, 'KEEP'), ([ok], '', merged, 'KEEP'),
-            ([ok, failed], 'feature', merged, 'KEEP'), ([ok, ok], 'feature', merged, 'KEEP'),
-            ([ok, tip], 'feature', merged, 'SAFE'), ([ok, local, ok], 'feature', None, 'SAFE'),
-            ([ok, local, failed], 'feature', closed, 'KEEP'),
-            ([ok, local, bad, local], 'feature', closed, 'KEEP'),
-            ([ok, local, bad, failed], 'feature', merged, 'KEEP'),
-            ([ok, local, bad, ok], 'feature', closed, 'SAFE'),
-            ([ok, local, bad, ok], 'feature', None, 'KEEP'),
-            ([ok, local, bad, ok], 'feature', dict(merged, state='OPEN'), 'KEEP'),
-        ]:
-            with self.subTest(expected=expected, pr=pr), mock.patch.object(machine, 'git', side_effect=results):
-                self.assertEqual(machine.safe_verdict('.', branch, pr)[0], expected)

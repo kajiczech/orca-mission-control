@@ -85,10 +85,11 @@ def request_check():
         token = secrets.token_hex(5)
         atomic.write_json(path, {'id': token, 'at': time.time()})
         try:
-            if orca.send(handle, prompt(token, area.skill)).get('accepted'):
-                return 202, 'Check requested.'
+            orca.send(handle, prompt(token, area.skill))
+            return 202, 'Check requested.'
+        except orca.Refused:
+            path.unlink()
+            return 503, 'The dispatcher did not accept the request. Please retry.'
         except orca.OrcaError:
             # Delivery may have succeeded. Keep the receipt to avoid repeating an ambiguous send.
             return 503, 'Delivery unconfirmed. Waiting for the dispatcher log.'
-        path.unlink()
-        return 503, 'The dispatcher did not accept the request. Please retry.'

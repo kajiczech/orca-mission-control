@@ -253,9 +253,7 @@ def tick(state):
             # Tracker calls may have taken time. Recheck before writing to a terminal.
             if dispatcher_problems()[1] == handle:
                 body = ' | '.join(e['text'] for e in pending) or ready[1]
-                result = orca.send(handle, 'WATCHDOG (automatic, facts from Orca): ' + body)
-                if not result.get('accepted'):
-                    raise orca.OrcaError('dispatcher input acceptance unconfirmed')
+                orca.send(handle, 'WATCHDOG (automatic, facts from Orca): ' + body)
                 for entry in pending:
                     delivered(entry, now)
         except orca.OrcaError as error:

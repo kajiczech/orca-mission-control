@@ -126,30 +126,8 @@ class LabelAndQueue(unittest.TestCase):
         self.assertIsNone(decide(facts(**approved, unresolved_threads=2))['action'])
 
 
-class CleanupSelection(unittest.TestCase):
+class ReviewStacks(unittest.TestCase):
     PATH = '/w/alice-shop-1-x'
-
-    def pr(self, state, branch='alice/shop-1-x'):
-        return {'state': state, 'headRefName': branch, 'headRefOid': HEAD}
-
-    def test_open_pr_is_left_alone(self):
-        self.assertEqual(autopilot.select_cleanup([1, 2], [self.pr('MERGED'), self.pr('OPEN', 'infra')], self.PATH,
-                                                  'alice/shop-1-x', []), (None, None))
-
-    def test_merged_frees_the_branch_pr(self):
-        verdict, pr = autopilot.select_cleanup([1, 2], [self.pr('MERGED', 'other'), self.pr('CLOSED')], self.PATH,
-                                               'alice/shop-1-x', [])
-        self.assertEqual((verdict, pr['number'], pr['state']), ('free', 2, 'CLOSED'))
-
-    def test_waits_for_running_worker_and_failed_reads(self):
-        self.assertEqual(autopilot.select_cleanup([1], [self.pr('MERGED')], self.PATH, 'alice/shop-1-x', ['ctx_1'])[0], 'wait')
-        self.assertEqual(autopilot.select_cleanup([1], [None], self.PATH, 'alice/shop-1-x', []), ('wait', 'GitHub read failed'))
-
-    def test_pr_of_another_branch_never_frees(self):
-        self.assertEqual(autopilot.select_cleanup([1], [self.pr('MERGED', 'other')], self.PATH, 'alice/shop-1-x', [])[0], 'wait')
-
-    def test_no_workspace(self):
-        self.assertEqual(autopilot.select_cleanup([1], [self.pr('MERGED')], None, None, [])[0], 'gone')
 
     def test_stacks_and_slot(self):
         stacks = [{'name': 'pa1', 'compose': True, 'folder': self.PATH + '/apps/be'},
@@ -276,24 +254,6 @@ class PhaseFromPrs(unittest.TestCase):
 
 
 
-class AgentsIdle(unittest.TestCase):
-    def run_with(self, terms):
-        from unittest import mock
-        from lib import autopilot
-        with mock.patch.object(autopilot.orca, 'terminals', return_value=terms):
-            return autopilot.agents_idle('/w/item', now_ms=10_000_000)
-
-    def test_all_quiet_terminals_are_idle(self):
-        self.assertTrue(self.run_with([{'worktreePath': '/w/item', 'lastOutputAt': 10_000_000 - 31 * 60_000}]))
-
-    def test_one_recent_terminal_keeps_the_workspace(self):
-        self.assertFalse(self.run_with([{'worktreePath': '/w/item', 'lastOutputAt': 10_000_000 - 31 * 60_000},
-                                        {'worktreePath': '/w/item', 'lastOutputAt': 10_000_000 - 5 * 60_000}]))
-
-    def test_other_workspaces_and_no_terminals_do_not_count(self):
-        self.assertFalse(self.run_with([{'worktreePath': '/w/item-2', 'lastOutputAt': 0}]))
-
-
 class AskAnsweredByPhaseChange(unittest.TestCase):
     def test_ask_hidden_after_phase_moved_on(self):
         from lib import needs
@@ -310,19 +270,6 @@ class AskAnsweredByPhaseChange(unittest.TestCase):
             self.assertEqual(collect.phase_changes([('P', item)], path, '2026-12-14 10:30'), {('P', 'a'): None})
             item['_phase'] = {'phase': 'BUILDING', 'side': None}
             self.assertEqual(collect.phase_changes([('P', item)], path, '2026-12-14 11:00'), {('P', 'a'): '2026-12-14 11:00'})
-
-
-class TerminalIdle(unittest.TestCase):
-    def test_agent_state_beats_terminal_title_or_silence(self):
-        from lib import autopilot
-        now = 10_000_000
-        term = {'title': '✳ SHOP-1', 'agentIdentity': 'example', 'lastOutputAt': now - 31 * 60_000}
-        with mock.patch.object(autopilot.orca, 'terminal_agent_state', return_value='working') as state:
-            self.assertFalse(autopilot.terminal_idle(term, now))
-            state.return_value = 'done'
-            self.assertTrue(autopilot.terminal_idle(term, now))
-            term['lastOutputAt'] = now - 30_000
-            self.assertFalse(autopilot.terminal_idle(term, now))
 
 
 class ReviewsIntakeStale(unittest.TestCase):
@@ -377,7 +324,8 @@ class DispatcherState(unittest.TestCase):
             send.assert_called_once()
             self.assertFalse(t.state.pending_tells)
 
-    def test_cleanup_keeps_any_agent_workspace(self):
+    def test_removal_refuses_a_working_agent(self):
+        self.row['state'] = 'working'
         with self.assertRaises(self.watchdog.orca.OrcaError):
             self.watchdog.orca.worktree_rm(config.HOME)
         self.call.assert_called_once_with('agent', 'list', '--worktree', 'path:' + config.HOME)

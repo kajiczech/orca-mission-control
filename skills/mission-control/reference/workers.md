@@ -58,8 +58,7 @@ Every worker brief holds:
 - On every tick, read `worker-list` for each run: a worker whose dispatch is done and not yet handled gets handled now.
 - A worker with no event and no terminal output for 30 minutes is stalled: read its terminal. With positive proof that it is dead or stuck, stop it by dispatch id and queue a retry (dispatcher.md, Retries). Never stop or retry a worker without positive proof.
 - Housekeeping on every tick: `worker-release --dispatch <id>` every worker whose process has exited. Never release one whose terminal is still alive and retained.
-- An open item always has its latest agent open, so the owner can talk to it. The selector adds `--keep-open` for every step except the fresh critics (PLAN_REVIEW, AUDIT, REVIEW, MANUAL_TEST), which Orca closes after their report. The autopilot keeps the newest agent open when nobody did, and closes a finished older one once a newer kept agent of the same run is open. Start a new agent only for the reasons under Reuse first. The agent closes with its workspace, after the merge.
-- When the owner closes or cancels an item, do not leave a workspace without an agent: remove the clean workspace (reference/usage-and-cleanup.md), else keep its agent.
+- An open item always has its latest agent open, so the owner can talk to it. The selector adds `--keep-open` for every step except the fresh critics (PLAN_REVIEW, AUDIT, REVIEW, MANUAL_TEST), which Orca closes after their report. The autopilot keeps the newest agent open when nobody did, and closes a finished older one once a newer kept agent of the same run is open. Start a new agent only for the reasons under Reuse first. The agent closes with its workspace (usage-and-cleanup.md, Cleanup).
 
 ## Watchdog
 

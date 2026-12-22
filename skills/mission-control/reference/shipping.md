@@ -38,7 +38,7 @@ A PR with a protected or gate file never takes the label: it waits for the appro
 
 ## MERGED
 
-Autopilot frees the machine at once: the item's dev servers (by PID), its docker stack, the Orca workspace and the local branch. Only the board row, plans and screenshots stay.
+Autopilot closes the workspace (usage-and-cleanup.md, Cleanup). Only the board row, plans and screenshots stay.
 
 ## Release
 

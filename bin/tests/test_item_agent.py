@@ -91,17 +91,5 @@ class ItemAgent(unittest.TestCase):
         self.assertEqual(self.run_duty(*pair), ([], []))
 
 
-class FinishedChats(unittest.TestCase):
-    def test_only_our_settled_quiet_chats_close_with_the_workspace(self):
-        tick = mock.Mock()
-        tick.snap.workers = {'shop': [worker('a'), worker('b', status='dispatched'), worker('c', owner='user_owned')]}
-        close = lambda *sessions: autopilot.finished_chats(tick, PATH, sessions)
-        self.assertEqual(close(chat('a')), ['a'])
-        self.assertEqual(close({'kind': 'terminal'}), [])
-        for other in ('b', 'c', 'owner'):
-            self.assertIsNone(close(chat('a'), chat(other)))
-        self.assertIsNone(close(dict(chat('a'), updatedAt=autopilot.time.time() * 1000)))
-
-
 if __name__ == '__main__':
     unittest.main()

@@ -16,9 +16,10 @@ A step with `budget_tokens` or `budget_minutes` in config.toml: autopilot stops 
 ## Cleanup
 
 Finished work must not pile up on the machine.
-- A merged PR's resources: autopilot frees them (shipping.md, MERGED).
-- Remove an item's workspace right after its PR merges, or when the item is canceled: clean and nothing unpushed first. Keep it, with its agent, while the item waits for an owner decision.
-- On the first tick of each day: `bin/cleanup --apply`. It removes only SAFE worktrees that Mission Control owns (clean, nothing unpushed, PR merged or closed), deletes the merged local branch, and stops STALE local dev servers.
+- Autopilot closes the workspace of a finished item: its servers, stacks, idle agent, terminals and local branch. Finished = every PR merged or closed, or phase `DONE` without a PR. So when the owner closes or cancels an item, set `DONE` at once and leave the closing to autopilot. Do not run `git worktree remove` yourself: git refuses every worktree with a submodule.
+- It keeps a workspace when work could be lost (uncommitted changes, unpushed commits, also in a submodule) and tells you why. Resolve that, or ask the owner. It also waits while an agent works or finished less than 5 minutes ago.
+- Preview: `bin/autopilot --dry close_finished`.
+- On the first tick of each day: `bin/cleanup --apply`. It removes only SAFE worktrees that Mission Control owns (the same safety check, for worktrees that are no longer on a board), deletes the merged local branch, and stops STALE local dev servers.
 - After every MANUAL_TEST, and every 2 hours: `bin/cleanup --ports --apply` (`--ports` alone only reports).
 - `bin/cleanup` without flags is a report. Removing worktrees Mission Control does not own (`--apply-all`) needs the owner's yes.
 - Workers drop their test databases and stop the dev servers and simulators they started before `worker_done`.

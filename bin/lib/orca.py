@@ -11,6 +11,10 @@ class OrcaError(proc.CommandFailed):
     pass
 
 
+class Refused(OrcaError):
+    pass
+
+
 def call(*args, timeout=proc.DEFAULT_TIMEOUT_S):
     name = ' '.join(args[:2])
     out = proc.run(['orca', *args, '--json'], timeout=timeout)
@@ -127,8 +131,21 @@ def dispatcher_target():
     return handle
 
 
+def agent_target(handle):
+    """An agent's handle, checked before text goes to it: in a terminal whose agent exited, a shell would run the text."""
+    if handle.startswith('term_'):
+        term = next((t for t in terminals() if t.get('handle') == handle), None)
+        if not term or terminal_agent_state(term) not in ('working', 'done'):
+            raise OrcaError('no agent can take a message in this terminal')
+    return handle
+
+
 def send(handle, text):
-    return call('terminal', 'send', '--terminal', handle, '--text', text, '--enter')
+    """Deliver text to an agent or raise: Refused when Orca did not type it, OrcaError when the outcome is unknown.
+    Resolve the handle with dispatcher_target or agent_target first."""
+    result = call('terminal', 'send', '--terminal', handle, '--text', text, '--enter')
+    if (result.get('send') or {}).get('accepted') is not True:
+        raise Refused('Orca did not accept the message')
 
 
 def worker_stop(dispatch):
@@ -143,11 +160,9 @@ def worker_keep_open(dispatch):
     return call('orchestration', 'worker-keep-open', '--dispatch', dispatch)
 
 
-def terminals_close(path):
-    return call('terminal', 'close', '--worktree', f'path:{path}', '--all')
-
-
 def worktree_rm(path):
-    if workspace_agents(path):
-        raise OrcaError('Workspace still has agent sessions. Release them before cleanup.')
+    """Remove the checkout and close its chats and terminals. Forced, because git refuses any worktree with a submodule:
+    check machine.safe_verdict first."""
+    if any(a.get('state') != 'done' for a in workspace_agents(path)):
+        raise OrcaError('An agent still works in this workspace.')
     return call('worktree', 'rm', '--worktree', f'path:{path}', '--force', timeout=300)

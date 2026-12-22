@@ -4,7 +4,7 @@
 Usage:
   bin/autopilot --dry [duty ...]     print what each duty would do; change nothing (default)
   bin/autopilot --apply [duty ...]   act (only the watchdog does this normally)
-Duties include repair_phases, review_approved, pr_closed, label_and_queue, release, item_agent, setup_tabs, budget and usage_cap.
+Duties include repair_phases, review_approved, close_finished, label_and_queue, release, item_agent, setup_tabs, budget and usage_cap.
 Actions go to projects/<P>/events.jsonl; done facts to autopilot.json; one AUTOPILOT message to the dispatcher.
 """
 import os

@@ -25,7 +25,7 @@ class ReviewCheck(unittest.TestCase):
         self.enterContext(mock.patch.object(config, 'dispatcher_handle', return_value='home'))
         self.terminals = self.enterContext(mock.patch.object(orca, 'dispatcher_terminals', return_value=[{'handle': 'home'}]))
         self.state = self.enterContext(mock.patch.object(orca, 'terminal_agent_state', return_value='working'))
-        self.send = self.enterContext(mock.patch.object(orca, 'send', return_value={'accepted': True}))
+        self.send = self.enterContext(mock.patch.object(orca, 'send'))
 
     def test_only_matching_log_confirms_and_other_ticks_do_not_resend(self):
         self.assertEqual(review_intake.current_status(), {'at': '2025-01-01 09:00'})
@@ -59,7 +59,7 @@ class ReviewCheck(unittest.TestCase):
 
     def test_rejection_retry_and_timeout(self):
         self.area.return_value = config.Area('team_reviews', 'reviews-github-requests', {})
-        self.send.return_value = {'accepted': False}
+        self.send.side_effect = orca.Refused('no')
         self.assertEqual(review_intake.request_check()[0], 503)
         self.assertNotIn('DM', self.send.call_args.args[1])
         self.assertFalse(review_intake.receipt().exists())
@@ -69,7 +69,6 @@ class ReviewCheck(unittest.TestCase):
         with mock.patch.object(review_intake, 'RETRY_AFTER', 0):
             self.assertEqual(review_intake.current_status()['state'], 'unconfirmed')
             self.send.side_effect = None
-            self.send.return_value = {'accepted': True}
             self.assertEqual(review_intake.request_check()[0], 202)
 
     def test_dashboard_only_accepts_direct_clicks_and_ignores_request_text(self):

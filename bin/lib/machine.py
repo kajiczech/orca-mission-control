@@ -34,29 +34,27 @@ def git_worktrees(checkout):
     return [r for r in rows if os.path.realpath(r['path']) != os.path.realpath(checkout)]
 
 
-def safe_verdict(path, branch, pr, base='main'):
-    """('SAFE' | 'KEEP', why). SAFE: nothing uncommitted, nothing unpushed, and the PR merged or closed.
+def safe_verdict(path, pr, base='main', done=False):
+    """('SAFE' | 'KEEP', why). SAFE: removing the worktree loses no work.
 
-    pr: {'state', 'number', 'headRefOid'} of the branch's PR, or None."""
+    pr: {'state', 'number', 'headRefOid'} of the worktree's PR, or None. done: the item ended, a PR is not required."""
     if not os.path.isdir(path):
         return 'SAFE', 'folder already gone (prune)'
+    if not os.path.isfile(os.path.join(path, '.git')):
+        return 'KEEP', 'not a linked worktree'
     status = git('status', '--porcelain', '--ignore-submodules=none', cwd=path)
     if status.returncode != 0:
         return 'KEEP', 'git status failed'
     if status.stdout.strip():
         return 'KEEP', 'uncommitted changes'
-    if not branch:
-        return 'KEEP', 'detached HEAD'
-    tip = git('rev-parse', 'HEAD', cwd=path)
-    head = tip.stdout.strip()
-    if tip.returncode or not head:
-        return 'KEEP', 'cannot verify HEAD'
-    # A squash merge deletes the remote branch, so the PR head commit is the proof that the work was pushed.
-    if pr and pr['state'] == 'MERGED' and head == pr.get('headRefOid'):
-        return 'SAFE', f"PR #{pr['number']} merged (branch tip is the merged PR head)"
+    if why := _submodule_work(path):
+        return 'KEEP', why
+    ended = pr and pr['state'] in ('MERGED', 'CLOSED')
+    if ended and _inside_pr(path, pr):
+        return 'SAFE', f"PR #{pr['number']} {pr['state'].lower()} and holds every commit"
     ancestor = git('merge-base', '--is-ancestor', 'HEAD', f'origin/{base}', cwd=path)
     if ancestor.returncode == 0:
-        return 'SAFE', f'branch is inside origin/{base}'
+        return 'SAFE', f'no commit outside origin/{base}'
     if ancestor.returncode != 1:
         return 'KEEP', 'cannot verify base branch'
     unpushed = git('log', '--oneline', 'HEAD', '--not', '--remotes', cwd=path)
@@ -64,11 +62,39 @@ def safe_verdict(path, branch, pr, base='main'):
         return 'KEEP', 'git log failed'
     if unpushed.stdout.strip():
         return 'KEEP', f'{len(unpushed.stdout.strip().splitlines())} commit(s) not on any remote'
-    if pr and pr['state'] in ('MERGED', 'CLOSED'):
+    if ended:
         return 'SAFE', f"PR #{pr['number']} {pr['state'].lower()}"
     if pr:
         return 'KEEP', f"PR #{pr['number']} open"
-    return 'KEEP', 'no PR found'
+    return ('SAFE', 'every commit is pushed') if done else ('KEEP', 'no PR found')
+
+
+def _submodule_work(path):
+    """Why a submodule holds the worktree, or None. Each worktree has its own copy, with its branches and stashes."""
+    listed = git('ls-files', '--stage', cwd=path)
+    if listed.returncode != 0:
+        return 'cannot list the submodules'
+    for line in listed.stdout.splitlines():
+        folder = os.path.join(path, line.partition('\t')[2])
+        if not line.startswith('160000 ') or not os.path.exists(os.path.join(folder, '.git')):
+            continue
+        local = git('log', '--oneline', '--branches', 'HEAD', '--not', '--remotes', cwd=folder)
+        stash = git('rev-parse', '--verify', '--quiet', 'refs/stash', cwd=folder)
+        if local.returncode != 0 or local.stdout.strip() or stash.returncode == 0:
+            return f'submodule {os.path.basename(folder)} may hold work that is on no remote'
+        if why := _submodule_work(folder):
+            return why
+    return None
+
+
+def _inside_pr(path, pr):
+    """GitHub keeps a PR's head commit after its branch is deleted, so it proves that the work was pushed."""
+    def check():
+        return git('merge-base', '--is-ancestor', 'HEAD', pr['headRefOid'], cwd=path).returncode
+    code = check()
+    if code not in (0, 1) and git('fetch', '--quiet', 'origin', f"pull/{pr['number']}/head", cwd=path).returncode == 0:
+        code = check()
+    return code == 0
 
 
 def delete_branch(branch, checkout):
@@ -194,12 +220,23 @@ def idle_shells(path):
     return count
 
 
-def agents_in(path):
-    """PIDs of Claude or Codex sessions whose working folder is inside path. Any session there, also one the
-    owner started by hand, means the workspace is in use: a merged PR does not make it free."""
-    listed = proc.check(['ps', '-axo', 'pid=,comm='], timeout=15)
-    pids = [line.split()[0] for line in listed.splitlines()
-            if len(line.split()) == 2 and os.path.basename(line.split()[1]) in AGENT_COMMANDS]
+def agents_in(path, outside_orca=False):
+    """PIDs of Claude or Codex sessions whose working folder is inside path, also those started by hand.
+    outside_orca leaves out the ones that Orca runs."""
+    processes = {}
+    for line in proc.check(['ps', '-axo', 'pid=,ppid=,comm='], timeout=15).splitlines():
+        pid, parent, command = line.split(None, 2)
+        processes[pid] = parent, command
+
+    def from_orca(pid):
+        while pid in processes:
+            pid, command = processes[pid]
+            if os.path.basename(command) == 'orca-provider-exec' or '/orca/daemon-host/' in command:
+                return True
+        return False
+
+    pids = [pid for pid, (_, command) in processes.items() if os.path.basename(command) in AGENT_COMMANDS
+            and not (outside_orca and from_orca(pid))]
     found = []
     for pid in pids:
         out = proc.check(['lsof', '-a', '-d', 'cwd', '-p', pid, '-Fn'], timeout=15)

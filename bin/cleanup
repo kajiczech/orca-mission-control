@@ -23,7 +23,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import config, machine, orca, phases, proc, projects, snapshot  # noqa: E402
+from lib import closing, config, machine, orca, phases, proc, projects, snapshot  # noqa: E402
 
 OWNER_COMMENT = 'mission-control'
 
@@ -71,6 +71,8 @@ def remove(row, prs, known_to_orca, repo):
     path, branch = row['path'], row.get('branch')
     try:
         if path in known_to_orca:
+            if why := closing.agent_at_work(path) or closing.command_running(path):
+                return f'kept: {why}'
             orca.worktree_rm(path)
         else:
             proc.check(['git', 'worktree', 'remove', '--force', '--force', path], cwd=repo.checkout, timeout=300)
@@ -116,7 +118,7 @@ def main():
         prs = pull_requests(repo)
         rows = []
         for row in machine.git_worktrees(repo.checkout):
-            state, why = machine.safe_verdict(row['path'], row.get('branch'), prs.get(row.get('branch') or ''), repo.base)
+            state, why = machine.safe_verdict(row['path'], prs.get(row.get('branch') or ''), repo.base)
             mine = any(row['path'] == p or p.startswith(row['path'] + '/') for p in owned)
             size = size_gb(row['path']) if state == 'SAFE' and os.path.isdir(row['path']) else 0.0
             rows.append((state, mine, size, row, why))
