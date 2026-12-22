@@ -25,7 +25,7 @@ import traceback
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import atomic, autopilot, build, collect, config, machine, orca, phases, panel, proc, selfcheck, snapshot, workspaces  # noqa: E402
+from lib import atomic, autopilot, build, chats, collect, config, machine, orca, phases, panel, proc, selfcheck, snapshot, workspaces  # noqa: E402
 
 POLL_S = 180
 RESEND_S = 15 * 60
@@ -272,6 +272,14 @@ def keep_playbook():
         print(time.strftime('%H:%M'), 'playbook not rebuilt:', error, flush=True)
 
 
+def read_owner_chats():
+    """The waiter reads them too, but it stops while the dispatcher works."""
+    try:
+        chats.refresh()
+    except orca.OrcaError as error:
+        print(time.strftime('%H:%M'), 'owner chats not read:', error, flush=True)
+
+
 def run_autopilot():
     try:
         for line in autopilot.tick(apply=not dry()):
@@ -309,6 +317,7 @@ def main():
         run_autopilot()
         state = tick(state)
         if not dry():
+            read_owner_chats()
             keep_playbook()
             state["panel"] = "--panel" in sys.argv
             if not state["panel"]:

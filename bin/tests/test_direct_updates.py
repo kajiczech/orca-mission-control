@@ -73,23 +73,17 @@ class DirectUpdates(unittest.TestCase):
              mock.patch.object(collect, 'phase_changes', return_value={}):
             self.assertEqual([e['text'] for e in collect.build_needs(data, [])], ['Second'])
 
-    def test_wrong_run_and_later_direct_reply_wake_once_without_copying_chat(self):
-        wait = load_script('wait-event')
+    def test_a_chat_marks_its_item_without_copying_its_text(self):
         item = {'Item': 'cart', '_path': '/x/cart', '_phase': {'phase': 'DESIGN'}}
         worker = {'path': '/x/cart', 'title': 'cart: DESIGN'}
         data = [{'id': 'P', 'items': [item], 'workers': []}, {'id': 'Q', 'items': [], 'workers': [worker]}]
         session = {'worktreeId': 'repo::/x/cart', 'title': 'cart: DESIGN', 'state': 'done',
                    'lastAssistantMessage': 'private', 'updatedAt': int(time.time() * 1000) - 100}
         workspaces.match_dashboard_agents(data, [session])
+        self.assertTrue(item['_session']['newer'])
         self.assertEqual(data[0]['workers'], [worker])
         self.assertEqual(data[1]['workers'], [])
         self.assertNotIn('private', str(data))
-        with mock.patch.object(wait.panel, 'recent', return_value={'projects': data}):
-            self.assertEqual(wait.agent_activity()['items'][0]['item'], 'cart')
-            self.assertIsNone(wait.agent_activity())
-            item['_session']['at'] += 10
-            item['_session']['newer'] = False
-            self.assertIsNone(wait.agent_activity())
 
     def test_worker_title_is_an_exact_item_prefix(self):
         item = {'Item': 'ui', '_path': '/x/ui', '_phase': {'phase': 'DESIGN'}}

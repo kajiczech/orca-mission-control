@@ -94,6 +94,14 @@ def workspace_agents(path=None):
     return data['agents']
 
 
+def read_agent(session):
+    """The newest entries of an agent's conversation ({entries, state}), at most 100."""
+    chat = call('agent', 'read', session, '--limit', '100')
+    if not isinstance(chat.get('entries'), list) or not all(isinstance(e, dict) for e in chat['entries']):
+        raise OrcaError('Unreadable Orca conversation')
+    return chat
+
+
 def show_workspace(path):
     """Bring a workspace forward with its latest agent. Orca has no command to select a chat tab, so for a chat (or no
     agent) open the workspace on its own current tab. Never put a plain shell in front of the agent."""

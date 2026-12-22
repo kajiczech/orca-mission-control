@@ -11,8 +11,8 @@ def orca_rows(worktrees):
 
 def workspace_path(text, rows):
     """The Orca workspace of a board cell: by branch name, else by a workspace path inside the cell."""
-    for path, branch in rows:
-        if branch and re.search(re.escape(branch) + r'(?![\w/-])', text):
+    for path, branch in sorted(rows, key=lambda row: -len(row[1])):
+        if branch and re.search(r'(?<![\w/-])' + re.escape(branch) + r'(?![\w/-])', text):
             return path
     for path, _ in sorted(rows, key=lambda row: -len(row[0])):
         if path and path in text:

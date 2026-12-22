@@ -121,7 +121,7 @@ class Reminders(unittest.TestCase):
         self.cap.cap_on = True
         self.assertEqual(self.tick(True)['sent'], 0)
         self.send.assert_not_called()
-        self.assertFalse(self.wait.wake_for_watchdog())
+        self.assertIsNone(self.wait.watchdog_event())
         self.cap.cap_on = False
         self.send.side_effect = self.w.orca.Refused('no')
         self.assertEqual(self.tick(True)['sent'], 0)
@@ -133,18 +133,18 @@ class Reminders(unittest.TestCase):
     def test_waiter_ignores_stale_state_and_terminal_delivery_is_not_replayed(self):
         self.tick()
         self.now.return_value += 601
-        self.assertFalse(self.wait.wake_for_watchdog())
+        self.assertIsNone(self.wait.watchdog_event())
         self.assertEqual(self.tick(True)['sent'], 1)
-        self.assertFalse(self.wait.wake_for_watchdog())
+        self.assertIsNone(self.wait.watchdog_event())
         self.assertEqual(self.tick()['sent'], 1)
 
     def test_waiter_returns_once_and_escalates_only_after_three_deliveries(self):
         for attempt in range(3):
             self.assertEqual(self.tick()['sent'], attempt)
-            with mock.patch('sys.stdout', new=io.StringIO()) as out:
-                self.assertTrue(self.wait.wake_for_watchdog())
-                self.assertEqual(json.loads(out.getvalue()), {'event': 'watchdog', 'messages': ['drift']})
-                self.assertFalse(self.wait.wake_for_watchdog())
+            event, acknowledge = self.wait.watchdog_event()
+            self.assertEqual(event, {'event': 'watchdog', 'messages': ['drift']})
+            acknowledge()
+            self.assertIsNone(self.wait.watchdog_event())
             self.assertEqual(self.tick()['sent'], attempt + 1)
             self.assertEqual(self.state['alerts'], ['drift'] if attempt == 2 else [])
             self.now.return_value += self.w.RESEND_S
