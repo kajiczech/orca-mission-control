@@ -19,10 +19,7 @@ class State:
     def __init__(self, path=config.AUTOPILOT_STATE):
         self.path = path
         self.new = not os.path.isfile(path)
-        try:
-            data = json.load(open(path))
-        except (FileNotFoundError, json.JSONDecodeError):
-            data = {}
+        data = atomic.read_json(path)
         self.done = data.get('done', {})
         self.skips = data.get('skips', {})
         self.cap_on = data.get('cap_on', False)
@@ -148,28 +145,23 @@ def machine_reads(t, project, item, duty, key):
 
 
 def repair_phases(t):
-    """Repair only exact, unambiguous board states. Never infer an approval or readiness for owner testing."""
-    for project, item in t.items():
-        with t.attempt('repair_phases', project, item):
-            name, old = item.get('Item'), item.get('Phase')
-            if not name or item['_phase']['unknown'] != old:
+    """A review row that says APPROVED while GitHub still requires a review goes back to QUEUED."""
+    duty, phase = 'repair_phases', 'QUEUED (review recheck)'
+    for project, item in t.items('REVIEWS'):
+        with t.attempt(duty, project, item):
+            name, numbers = item.get('Item'), projects.pr_numbers(item)
+            exact = item.get('Phase') == item['_phase']['unknown'] == 'APPROVED'
+            if not exact or len(numbers) != 1 or name != f'review-{numbers[0]}':
                 continue
-            if old == 'APPROVED' and project.id == 'REVIEWS':
-                numbers = projects.pr_numbers(item)
-                if len(numbers) != 1 or name != f'review-{numbers[0]}':
-                    continue
-                pr = t.pr(numbers[0], project)
-                if not pr or not pr.get('head') or pr.get('state') != 'OPEN' or pr.get('reviewDecision') != 'REVIEW_REQUIRED':
-                    continue
-                phase, reason = 'QUEUED (review recheck)', f"GitHub requires review of #{numbers[0]} at {pr['head']}"
-            else:
+            pr = t.pr(numbers[0], project)
+            if not pr or not pr.get('head') or pr.get('state') != 'OPEN' or pr.get('reviewDecision') != 'REVIEW_REQUIRED':
                 continue
-            change = f'{old} -> {phase}'
+            reason = f"GitHub requires review of #{numbers[0]} at {pr['head']}"
             if not t.apply:
-                t.plan(project.id, name, 'repair_phases', f'{change} ({reason})')
+                t.plan(project.id, name, duty, f'APPROVED -> {phase} ({reason})')
             elif projects.set_phase(project.path('board.md'), name, phase, expected=item):
                 item.update(Phase=phase, _phase=phases.parse(phase))
-                t.event(project.id, name, 'repair_phases', change, reason)
+                t.event(project.id, name, duty, f'APPROVED -> {phase}', reason)
 
 
 # --- duty: review approved -----------------------------------------------------------------------------------

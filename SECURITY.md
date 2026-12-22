@@ -55,4 +55,5 @@ The plugin does not change Orca settings or agent permissions.
 ## Your data
 
 - Config, rules, boards, issues and logs stay in the home. They are git-ignored, and setup checks that with `git check-ignore`.
+- The watchdog and the dispatcher read the chats of the agents in the workspaces of your items. What you type there, with the agent's answer, waits in `.cache/owner-chats.json` in the home until the dispatcher has read it. Then it is part of the dispatcher's session, and the dispatcher may note a decision on the board. Do not type a key into an item's chat.
 - The dashboard can show private plans, reviews and screenshots. The optional web view listens on this machine only (`127.0.0.1`). Keep it there.

@@ -1,5 +1,4 @@
 """Private state shared by the Orca panel and the watchdog. No listener or polling URL."""
-import json
 import os
 import time
 
@@ -8,12 +7,8 @@ from lib import atomic, config
 
 def live(home=None):
     """Only a live panel watchdog in this home may enable the worker's write routes."""
-    try:
-        with open(os.path.join(home or config.HOME, 'watchdog.json')) as stream:
-            state = json.load(stream)
-        return state.get('panel') is True and 0 <= time.time() - state['checked_at'] < 600
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return False
+    state = atomic.read_json(os.path.join(home or config.HOME, 'watchdog.json'))
+    return state.get('panel') is True and 0 <= time.time() - (state.get('checked_at') or 0) < 600
 
 
 def path(home=None):
@@ -27,14 +22,9 @@ def publish(data, at):
 
 def saved(home=None):
     """Last successful collection, for display only. Never accept another home's data."""
-    try:
-        with open(path(home)) as stream:
-            data = json.load(stream)
-        if data['home_id'] == config.dashboard_id(home) and 0 < data['at'] <= time.time():
-            return data
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
-    return None
+    data = atomic.read_json(path(home))
+    mine = data.get('home_id') == config.dashboard_id(home) and 0 < (data.get('at') or 0) <= time.time()
+    return data if mine else None
 
 
 def recent(home=None, *, max_age=180):

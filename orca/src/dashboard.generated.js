@@ -2383,7 +2383,7 @@ function createProjects({ links, steps, shots }) {
     const agents = project.workers.filter((w) => w.item === item.Item);
     const numbers = prNumbers(item.PR);
     const prs = numbers.map((number) => prRow(project, number)).join("") || emptyNote("No PR yet.");
-    const workspace = String(item.Worktree || item["Orca workspace (branch)"] || "").split("/").pop();
+    const workspace = (item._path || "").split("/").pop();
     const showIssues = open && (early || phase.side) && boardKeys(project, item).length;
     return `<div class="box">
       <div class="top">

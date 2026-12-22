@@ -25,7 +25,7 @@ import traceback
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import atomic, autopilot, build, chats, collect, config, machine, orca, phases, panel, proc, selfcheck, snapshot, workspaces  # noqa: E402
+from lib import atomic, autopilot, build, chats, config, machine, orca, phases, panel, proc, selfcheck, snapshot, workspaces  # noqa: E402
 
 POLL_S = 180
 RESEND_S = 15 * 60
@@ -216,15 +216,11 @@ def delivered(entry, now):
         notify(entry['text'])
 
 
-def tick(state):
-    now = time.time()
-    found, handle = problems()
-    ready = found.pop('dispatcher:ready', None)
-    seen = state.setdefault('seen', {})
-    receipt = collect.watchdog_state(config.WATCHDOG_RECEIPT)
-    for key in list(seen):
-        if key not in found:
-            del seen[key]
+def track(seen, found, now):
+    """Bring the known problems in line with the found ones, and mark as pending what is due for the dispatcher."""
+    receipt = atomic.read_json(config.WATCHDOG_RECEIPT)
+    for key in set(seen) - set(found):
+        del seen[key]
     for key, (kind, text) in found.items():
         entry = seen.setdefault(key, {'first': now - (10 ** 6 if dry() else 0), 'sent': 0, 'last_sent': 0})
         if entry.get('text') != text or (entry.get('pending') and not entry.get('queued_at')):
@@ -239,6 +235,28 @@ def tick(state):
         elif not entry.get('pending'):
             entry['pending'] = True
             entry['queued_at'] = now
+
+
+def wake_dispatcher(handle, pending, default, now):
+    """Type the pending problems into the prompt of a dispatcher that waits for nothing."""
+    try:
+        # Tracker calls may have taken time. Recheck before writing to a terminal.
+        if dispatcher_problems()[1] != handle:
+            return
+        orca.send(handle, 'WATCHDOG (automatic, facts from Orca): ' + (' | '.join(e['text'] for e in pending) or default))
+    except orca.OrcaError as error:
+        print(time.strftime('%H:%M'), 'send to the dispatcher failed:', error, flush=True)
+        return
+    for entry in pending:
+        delivered(entry, now)
+
+
+def tick(state):
+    now = time.time()
+    found, handle = problems()
+    ready = found.pop('dispatcher:ready', None)
+    seen = state.setdefault('seen', {})
+    track(seen, found, now)
     if 'dispatcher:gone' in seen and now - seen['dispatcher:gone']['first'] >= GRACE_S['idle']:
         heal_dispatcher(state, found)
     state['checked_at'] = time.time()
@@ -249,15 +267,7 @@ def tick(state):
         for entry in pending:
             print(time.strftime('%H:%M'), 'would send:', entry['text'], flush=True)
     elif ready and handle and available:
-        try:
-            # Tracker calls may have taken time. Recheck before writing to a terminal.
-            if dispatcher_problems()[1] == handle:
-                body = ' | '.join(e['text'] for e in pending) or ready[1]
-                orca.send(handle, 'WATCHDOG (automatic, facts from Orca): ' + body)
-                for entry in pending:
-                    delivered(entry, now)
-        except orca.OrcaError as error:
-            print(time.strftime('%H:%M'), 'send to the dispatcher failed:', error, flush=True)
+        wake_dispatcher(handle, pending, ready[1], now)
     state['wake_waiter'] = available and any(e.get('pending') for e in pending)
     state['alerts'] = [e['text'] for e in seen.values() if e['sent'] >= ESCALATE_AFTER]
     return state
@@ -308,10 +318,7 @@ def main():
         sys.argv.remove('--with-dispatcher')
         if dry() or '--panel' not in sys.argv or not restart_dispatcher():
             sys.exit('Could not start a unique dispatcher. Check the home workspace.')
-    try:
-        state = json.load(open(config.WATCHDOG_STATE))
-    except (FileNotFoundError, json.JSONDecodeError):
-        state = {}
+    state = atomic.read_json(config.WATCHDOG_STATE)
     started = code_stamp()
     while True:
         run_autopilot()

@@ -7,7 +7,6 @@ A message can reach the dispatcher twice. It is lost only when nothing reads the
 import contextlib
 import fcntl
 import hashlib
-import json
 import os
 import re
 import time
@@ -33,11 +32,7 @@ def _inbox():
     os.makedirs(os.path.dirname(path()), mode=0o700, exist_ok=True)
     with open(path() + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            with open(path(), encoding='utf-8') as f:
-                state = json.load(f)
-        except FileNotFoundError:
-            state = {'chats': {}, 'unread': []}
+        state = {'chats': {}, 'unread': [], **atomic.read_json(path())}
         yield state
         atomic.write_json(path(), state)
 

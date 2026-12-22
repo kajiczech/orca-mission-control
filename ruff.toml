@@ -1,0 +1,33 @@
+# Only real mistakes: syntax errors, unused imports and names, undefined names.
+line-length = 140
+include = ["**/*.py",
+           "bin/agents",
+           "bin/autopilot",
+           "bin/cleanup",
+           "bin/dashboard",
+           "bin/linear-gql",
+           "bin/mc-build",
+           "bin/mc-demo",
+           "bin/mc-doctor",
+           "bin/mc-ignore-check",
+           "bin/mc-key",
+           "bin/mc-scan",
+           "bin/mc-setup",
+           "bin/mc-update",
+           "bin/pr-shots",
+           "bin/run-tests",
+           "bin/sentry-api",
+           "bin/status",
+           "bin/wait-event",
+           "bin/watchdog",
+           "skills/approval-bot/adapter",
+           "skills/bugs-sentry/adapter",
+           "skills/notify-macos/adapter",
+           "skills/releases-github-environments/adapter",
+           "skills/reviews-github-requests/adapter",
+           "skills/tracker-files/adapter",
+           "skills/tracker-github/adapter",
+           "skills/tracker-linear/adapter"]
+
+[lint]
+select = ["E9", "F"]

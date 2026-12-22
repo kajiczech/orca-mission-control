@@ -22,6 +22,7 @@ python3 bin/run-tests
 
 - Python 3.11 or newer, standard library only. Do not add a dependency.
 - Write the test first and see it fail.
+- CI also runs `ruff check .` (settings in `ruff.toml`) for unused and undefined names.
 - Each test package calls `testing.env.install()` before it imports `lib`. It gives the run a temporary home and puts the filter on `PATH`. No test may reach a real home, a real repo or a live service: use the fakes in `bin/testing/`.
 - Every outside command goes through `bin/lib/proc.py` by its bare name, so the filter sees it. A test fails when a new command is not classified as a read or a write kind.
 - A change to the setup scan adds or updates a sample in `evals/scan/`.

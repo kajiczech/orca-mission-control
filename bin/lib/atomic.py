@@ -1,4 +1,4 @@
-"""Whole-file writes that a reader never sees half done, and that two writers of one file do not break."""
+"""State files: whole-file writes that a reader never sees half done, and reads that survive a missing or broken file."""
 import json
 import os
 import tempfile
@@ -27,3 +27,13 @@ def symlink(target, path):
 
 def write_json(path, data, indent=None):
     write(path, json.dumps(data, indent=indent))
+
+
+def read_json(path):
+    """The saved object, or {} when the file is missing, unreadable or not an object."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}

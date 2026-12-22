@@ -1,5 +1,4 @@
 """Self-check findings against the tracker area, and the tracker read in collect (through a fake adapter)."""
-import json
 import os
 import stat
 import tempfile

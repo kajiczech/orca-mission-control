@@ -11,6 +11,7 @@ It takes issues from your tracker and gives each one its own Orca workspace. Age
 - It starts agents and two background terminals in Orca. The agents run with your account and use your agent subscription or API credit.
 - After you select **Start Autonomous**, agents can update issues, push branches, label and merge pull requests, submit reviews and start release workflows. You choose which of these six permissions are on. Nothing outside your machine changes before that.
 - It adds worktrees and branches to your repos, and removes them when the work is finished and pushed.
+- It reads what you type to an item's agent, so that the dispatcher knows your decisions. It also counts the tokens in the Claude Code session files of these workspaces.
 - It keeps its files in `~/mission-control` (settings, boards, logs) and `~/.local/share/orca-mission-control` (the unpacked plugin). Keys stay in the macOS keychain. Nothing is sent to the authors.
 
 The checks reduce mistakes. They are not a sandbox: read [the limits](#safety-and-its-limits) first.

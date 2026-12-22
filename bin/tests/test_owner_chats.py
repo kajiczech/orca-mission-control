@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lib import chats, config, orca, projects, workspaces
+from lib import chats, config, orca, workspaces
 from tests.test_phases import BASE, load_script
 
 NOW = int(time.time() * 1000)

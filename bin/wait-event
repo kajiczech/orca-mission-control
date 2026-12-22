@@ -19,7 +19,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from lib import atomic, chats, collect, config, gh, orca, proc, projects  # noqa: E402
+from lib import atomic, chats, config, gh, orca, proc, projects  # noqa: E402
 
 ORCA_POLL_S = 20
 PR_POLL_S = 60
@@ -77,10 +77,10 @@ def check_run(run):
 
 def watchdog_event():
     """Return queued reminders to the dispatcher without typing into a busy terminal."""
-    state = collect.watchdog_state()
+    state = atomic.read_json(config.WATCHDOG_STATE)
     if not state.get('wake_waiter') or time.time() - state['checked_at'] > 600:
         return None
-    receipt = collect.watchdog_state(config.WATCHDOG_RECEIPT)
+    receipt = atomic.read_json(config.WATCHDOG_RECEIPT)
     pending = {key: e for key, e in state['seen'].items() if e.get('pending')}
     messages = [e['text'] for k, e in pending.items() if receipt.get(k) != e['queued_at']]
     if not messages:
@@ -114,7 +114,7 @@ class PrChanges:
 
     def __init__(self):
         self.path = f'{config.HOME}/.cache/pr-seen.json'
-        self.seen = collect.watchdog_state(self.path)
+        self.seen = atomic.read_json(self.path)
         self.next_poll = 0
 
     def event(self):

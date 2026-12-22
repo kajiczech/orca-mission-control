@@ -1,6 +1,4 @@
 """Reconcile local board facts and distinguish queued reminders from deliveries."""
-import io
-import json
 import os
 from pathlib import Path
 import tempfile

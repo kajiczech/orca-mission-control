@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from lib import collect, config
+from lib import collect, config, reviews
 
 BASE = open(os.path.join(config.PLUGIN, 'bin', 'testing', 'home_config.toml')).read()
 
@@ -60,12 +60,12 @@ class ReviewStatus(unittest.TestCase):
         def review(state, login='owner'):
             return {'state': state, 'user': {'login': login}, 'commit_id': 'current'}
         for state, approved in [('CHANGES_REQUESTED', False), ('DISMISSED', False), ('COMMENTED', True)]:
-            reviews = [review('APPROVED'), review(state), review('APPROVED', 'other')]
+            found = [review('APPROVED'), review(state), review('APPROVED', 'other')]
             with self.subTest(state=state), tempfile.TemporaryDirectory() as folder, \
                     mock.patch.object(config, 'owner_login', return_value='owner'), \
-                    mock.patch.object(collect.proc, 'run', return_value=mock.Mock(stdout='{"headRefOid":"current"}')), \
-                    mock.patch.object(collect.gh, 'api', return_value=reviews) as api:
-                card = collect.review_details(folder, 'review-7', 'example/shop')
+                    mock.patch.object(reviews.proc, 'run', return_value=mock.Mock(stdout='{"headRefOid":"current"}')), \
+                    mock.patch.object(reviews.gh, 'api', return_value=found) as api:
+                card = reviews.details(folder, 'review-7', 'example/shop')
                 self.assertEqual(card['approved'], approved)
                 self.assertIsNone(card['since'])
                 api.assert_called_once()

@@ -7,7 +7,7 @@ import os
 import re
 import time
 
-from lib import config
+from lib import atomic, config
 
 COUNTED = ('input_tokens', 'cache_creation_input_tokens', 'output_tokens')  # cache reads are cheap and repeat each turn
 
@@ -52,10 +52,7 @@ def tokens(workspace, since=None, user_home=None):
 
 def step_since(project_id, item_name, path=None):
     """Epoch seconds when the item entered its current step, from phases-seen.json, or None."""
-    try:
-        seen = json.load(open(path or config.PHASES_STATE))
-    except (OSError, ValueError):
-        return None
+    seen = atomic.read_json(path or config.PHASES_STATE)
     since = (seen.get(f'{project_id}|{item_name}') or {}).get('since')
     try:
         return time.mktime(time.strptime(since, '%Y-%m-%d %H:%M')) if since else None
