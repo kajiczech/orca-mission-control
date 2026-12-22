@@ -138,7 +138,7 @@ export function start({fetch, confirm, alert, localStorage, location, interval, 
     const mode = byId('mode'), kinds = Object.entries(writes);
     const allowed = kinds.filter(([, value]) => value === 'on').map(([kind]) => kind);
     mode.style.display = '';
-    mode.textContent = dry ? 'Preview' : readOnly ? 'READ-ONLY' : 'Autonomous · ' + allowed.join(', ');
+    mode.textContent = dry ? 'Preview' : readOnly ? 'Starting…' : 'Autonomous · ' + allowed.join(', ');
     mode.className = 'pill ' + (dry || readOnly ? 'p-warn' : 'p-info');
     mode.title = 'Write kinds in config.toml [writes]: ' + kinds.map(pair => pair.join(' ')).join(', ');
   }

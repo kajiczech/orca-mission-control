@@ -3163,7 +3163,7 @@ function start({ fetch, confirm, alert, localStorage, location, interval, shotAt
     const mode = byId("mode"), kinds = Object.entries(writes);
     const allowed = kinds.filter(([, value]) => value === "on").map(([kind]) => kind);
     mode.style.display = "";
-    mode.textContent = dry ? "Preview" : readOnly ? "READ-ONLY" : "Autonomous \xB7 " + allowed.join(", ");
+    mode.textContent = dry ? "Preview" : readOnly ? "Starting\u2026" : "Autonomous \xB7 " + allowed.join(", ");
     mode.className = "pill " + (dry || readOnly ? "p-warn" : "p-info");
     mode.title = "Write kinds in config.toml [writes]: " + kinds.map((pair) => pair.join(" ")).join(", ");
   }

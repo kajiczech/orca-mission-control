@@ -190,9 +190,9 @@ IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
                '.webp': 'image/webp'}
 PAGE_MODULES = ('start', 'dashboard', 'clicks', 'links', 'markdown', 'pipeline', 'plan', 'projects', 'releases',
                 'replies', 'review-check', 'reviews', 'services', 'shots', 'tabs', 'text')
-SCRIPTS = frozenset((*(f'/ui/{name}.js' for name in PAGE_MODULES), '/vendor/marked.js', '/vendor/mermaid.min.js'))
+SCRIPTS = frozenset((*(f'/ui/{name}.js' for name in PAGE_MODULES), '/vendor/marked.js'))
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data:; "
-       "connect-src 'self'; frame-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
        "frame-ancestors 'none'")
 
 

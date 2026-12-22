@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mission-control",
   "name": "Mission Control (beta)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Beta. Set up agent workflows in Orca. Track projects, answer agents, review changes and manage releases in one sidebar.",
   "engines": {
     "orca": ">=1.4.314"

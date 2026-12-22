@@ -43,7 +43,7 @@ This needs the `orca` command on `PATH`. It builds the panel and the worker, che
   - Your real projects, always read-only: `mkdir ~/mission-control-dev && ln -s ~/mission-control/{config.toml,local,projects} ~/mission-control-dev/`. A home whose `projects` links into another home cannot write or start a dispatcher.
   - Sample data: `bin/mc-demo ~/mission-control-dev --no-serve`.
 - Never enable two copies that use the same folder.
-- `bin/vendor/` holds two browser libraries, so the dashboard also works offline. `marked.js` is `lib/marked.esm.js` of the npm package Marked 12.0.2. `mermaid.min.js` is `dist/mermaid.min.js` of the npm package Mermaid 11.17.2. Copy the license too when you update one.
+- `bin/vendor/marked.js` is `lib/marked.esm.js` of the npm package Marked 12.0.2, so the dashboard also works offline. Copy the license too when you update it. Keep the package small: the Orca directory holds back a large one, and `runtime.generated.js` contains each file in `bin/` a second time.
 
 ## Write a handler
 

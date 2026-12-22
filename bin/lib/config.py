@@ -12,11 +12,21 @@ PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file
 DEFAULT_HOME = os.path.expanduser('~/mission-control')
 HOME = os.environ.get('MISSION_CONTROL_HOME') or DEFAULT_HOME
 PROJECTS = f'{HOME}/projects'
+
+
+def boards_home(home):
+    """The home that owns the boards: another one when `projects` links into it, as in a test copy."""
+    owner = os.path.dirname(os.path.realpath(f'{home}/projects'))
+    linked = owner != os.path.realpath(home) and os.path.isfile(os.path.join(owner, 'config.toml'))
+    return owner if linked else home
+
+
+BOARDS_HOME = boards_home(HOME)
 DISPATCHER_FILE = f'{HOME}/.dispatcher-terminal'
 WATCHDOG_STATE = f'{HOME}/watchdog.json'
 WATCHDOG_RECEIPT = f'{HOME}/.cache/watchdog-receipt.json'
 AUTOPILOT_STATE = f'{HOME}/autopilot.json'
-PHASES_STATE = f'{HOME}/phases-seen.json'
+PHASES_STATE = f'{BOARDS_HOME}/phases-seen.json'
 SETUP_HINT = 'run /mission-control-setup'
 TITLES = {'dispatcher': 'mission-control-dispatcher', 'dashboard': 'mission-control-dashboard',
           'watchdog': 'mission-control-watchdog'}
@@ -276,9 +286,8 @@ def dry():
 
 
 def shows_another_home():
-    """`projects` links into another home, as in a test copy. Two dispatchers on one board would undo each other's work."""
-    owner = os.path.dirname(os.path.realpath(PROJECTS))
-    return owner != os.path.realpath(HOME) and os.path.isfile(os.path.join(owner, 'config.toml'))
+    """Two dispatchers on one board would undo each other's work, so a home that only links to the boards never writes."""
+    return BOARDS_HOME != HOME
 
 
 def dashboard_id(home=None):

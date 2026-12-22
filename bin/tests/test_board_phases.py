@@ -1,8 +1,28 @@
 """The phase of an item follows its PR, and each phase change is remembered."""
+import os
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
-from lib import collect, phases
+from lib import atomic, collect, config, gh, phases
+
+
+class ReadPrs(unittest.TestCase):
+    def test_projects_are_read_side_by_side_and_one_failure_stays_one(self):
+        both = threading.Barrier(2, timeout=5)  # breaks when one read waits for the other
+
+        def state(number, repo):
+            if number == 3:
+                raise gh.GhError('down')
+            both.wait()
+            return {'state': 'OPEN'}
+        found, errors = [mock.Mock(id=name) for name in ('A', 'B')], {}
+        found[0].board.items, found[1].board.items = [{'PR': '#1 #3'}], [{'PR': '#2'}]
+        with mock.patch.object(gh, 'pr_state', side_effect=state):
+            prs = collect.read_prs(found, errors)
+        self.assertEqual(prs, {'A': [{'number': 1, 'state': 'OPEN'}], 'B': [{'number': 2, 'state': 'OPEN'}]})
+        self.assertEqual(errors, {'pr:3': 'down'})
 
 
 class PhaseFromPrs(unittest.TestCase):
@@ -27,6 +47,18 @@ class PhaseFromPrs(unittest.TestCase):
 
 
 class PhaseChanges(unittest.TestCase):
+    def test_a_test_copy_reads_the_record_of_the_real_home_and_leaves_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'seen.json')
+            seen = {'P|a': {'phase': 'REVIEW', 'since': '2026-12-14 10:00'}}
+            atomic.write_json(path, seen)
+            item = {'Item': 'a', '_phase': {'phase': 'REVIEW', 'side': None}}
+            new = {'Item': 'b', '_phase': {'phase': 'REVIEW', 'side': None}}
+            with mock.patch.object(config, 'BOARDS_HOME', '/another/home'):
+                found = collect.phase_changes([('P', item), ('P', new)], path, '2026-12-14 11:00')
+            self.assertEqual(found, {('P', 'a'): '2026-12-14 10:00', ('P', 'b'): None})
+            self.assertEqual(atomic.read_json(path), seen)
+
     def test_phase_changes_records_only_seen_changes(self):
         with tempfile.TemporaryDirectory() as d:
             path = f'{d}/seen.json'

@@ -139,14 +139,14 @@ class Panel(unittest.TestCase):
         self.assertFalse(collect._FINAL_PRS)
         panel.publish(data, time.time())
         self.module['prime_panel']()
-        project = mock.Mock()
+        project = mock.Mock(id='P')
         project.repo.github = 'org/shop'
         project.board.items = [{'PR': '#1 #2 #3 #4 #5 #6'}]
         with mock.patch.object(gh, 'pr_state', return_value={'state': 'OPEN'}) as read:
-            self.assertEqual(collect.project_prs(project, {})[0], done)
-            self.assertEqual(read.call_args_list, [mock.call(n, 'org/shop') for n in range(2, 7)])
+            self.assertEqual(collect.read_prs([project], {})['P'][0], done)
+            self.assertCountEqual(read.call_args_list, [mock.call(n, 'org/shop') for n in range(2, 7)])
             project.repo.github = 'other/shop'
-            collect.project_prs(project, {})
+            collect.read_prs([project], {})
             read.assert_any_call(1, 'other/shop')
 
     def test_only_recent_snapshots_from_this_home(self):

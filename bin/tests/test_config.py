@@ -157,16 +157,18 @@ class Reload(unittest.TestCase):
 class LinkedProjects(unittest.TestCase):
     """A test copy can link to the real projects. It shows them and never writes."""
 
-    def dry(self, home):
-        with mock.patch.multiple(config, HOME=home, PROJECTS=f'{home}/projects'), mock.patch.dict(os.environ, MC_DRY='0'):
-            return config.dry()
-
-    def test_only_a_link_into_another_home_is_a_dry_run(self):
-        real, copy, moved = home_with(MINIMAL), home_with(MINIMAL), home_with(MINIMAL)
+    def test_only_a_link_into_another_home_shows_its_boards(self):
+        real, copy, moved = (os.path.realpath(home_with(MINIMAL)) for _ in range(3))
         os.mkdir(f'{real}/projects')
         os.symlink(f'{real}/projects', f'{copy}/projects')
         os.symlink(tempfile.mkdtemp(), f'{moved}/projects')  # the owner keeps the boards in another folder
-        self.assertEqual([self.dry(home) for home in (real, copy, moved)], [False, True, False])
+        self.assertEqual([config.boards_home(home) for home in (real, copy, moved)], [real, real, moved])
+
+    def test_it_is_a_dry_run(self):
+        with mock.patch.dict(os.environ, MC_DRY='0'):
+            self.assertFalse(config.dry())
+            with mock.patch.object(config, 'BOARDS_HOME', '/another/home'):
+                self.assertTrue(config.dry())
 
 
 if __name__ == '__main__':

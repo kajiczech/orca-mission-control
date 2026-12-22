@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from lib import (actions, areas, atomic, config, cost, doctor, gh, machine, needs, orca, phases, proc, projects, reviews,
                  selfcheck, shipping, snapshot, usage, workspaces)
@@ -91,6 +92,7 @@ def human_test(folder, item):
 
 # --- PRs and shipping ------------------------------------------------------------------------------------------
 
+GITHUB_READERS = 8  # GitHub limits parallel calls
 _FINAL_PRS = {}  # merged and released PRs: nothing about them changes any more
 
 
@@ -112,25 +114,33 @@ def restore_released(board):
     _FINAL_PRS.update(restored)
 
 
-def project_prs(project, errors):
-    prs = []
-    for number in sorted({n for item in project.board.items for n in projects.pr_numbers(item)}):
-        key = (project.repo.github, number)
-        if key in _FINAL_PRS:
-            prs.append(_FINAL_PRS[key])
-            continue
-        try:
-            pr = gh.pr_state(number, project.repo.github)
-        except gh.GhError as error:
-            errors[f'pr:{number}'] = str(error)
-            continue
-        if pr['state'] == 'MERGED':
-            pr['release'] = gh.release_state(pr, shipping.release_settings(project.repo_id), project.repo.base)
-        pr = {'number': number, **pr}
-        if pr['state'] == 'MERGED' and pr['release']['state'] == 'released':
+def read_pr(project, number, errors):
+    key = (project.repo.github, number)
+    if key in _FINAL_PRS:
+        return _FINAL_PRS[key]
+    try:
+        pr = {'number': number, **gh.pr_state(number, project.repo.github)}
+    except gh.GhError as error:
+        errors[f'pr:{number}'] = str(error)
+        return None
+    if pr['state'] == 'MERGED':
+        pr['release'] = gh.release_state(pr, shipping.release_settings(project.repo_id), project.repo.base)
+        if pr['release']['state'] == 'released':
             _FINAL_PRS[key] = pr
-        prs.append(pr)
-    return prs
+    return pr
+
+
+def read_prs(project_list, errors):
+    """{project id: its PRs}. A PR costs several GitHub calls and the first refresh after a start reads them all, so the
+    PRs of all projects are read side by side."""
+    wanted = [(project, number) for project in project_list
+              for number in sorted({n for item in project.board.items for n in projects.pr_numbers(item)})]
+    found = {project.id: [] for project in project_list}
+    with ThreadPoolExecutor(max_workers=GITHUB_READERS) as pool:
+        for (project, _), pr in zip(wanted, pool.map(lambda pair: read_pr(*pair, errors), wanted)):
+            if pr:
+                found[project.id].append(pr)
+    return found
 
 
 def releases_data(errors):
@@ -329,7 +339,8 @@ def phase_changes(project_items, path=None, now=None):
         elif not old:
             seen[key] = {'phase': state, 'since': None}
         out[(pid, item.get('Item'))] = seen[key]['since']
-    atomic.write_json(path, seen)
+    if not config.shows_another_home():
+        atomic.write_json(path, seen)
     return out
 
 
@@ -463,18 +474,18 @@ def collect():
         connected = set()
     agents = workspaces.dashboard_workers(snap.workers, connected)
     data = {'projects': [], 'dispatcher': config.dispatcher_handle(), **frame(errors)}
+    prs_of = read_prs(snap.projects, errors)
     for project in snap.projects:
         url = project.workflow.get('tracker_project') or ''
         for item in project.board.items:
             add_files(project, item)
-        prs = project_prs(project, errors)
+        prs = prs_of[project.id]
         by_number = {pr['number']: pr for pr in prs}
         latest = latest_logs(project.board.items, project.board.sections.get('Log', []))
         for item in project.board.items:
             phase_from_prs(item, by_number)
             item['_latest'] = newest_event(item, latest.get(id(item)))
             item['_cost'] = item_cost(project.id, item)
-        add_ship_blockers(project, prs, errors)
         data['projects'].append({
             'id': project.id, 'name': project.workflow.get('name', ''), 'tracker_url': url if url.startswith('http') else None,
             'tracker_project': url or None, 'repo': project.repo.id,
@@ -483,6 +494,8 @@ def collect():
             'workers': agents[project.id],
             'prs': prs, 'items': project.board.items, 'log': project.board.log(),
             'bad_lines': {name: bad for name in ('gates.jsonl', 'needs.jsonl') if (bad := bad_lines(project, name))}})
+    with ThreadPoolExecutor(max_workers=GITHUB_READERS) as pool:
+        list(pool.map(lambda project: add_ship_blockers(project, prs_of[project.id], errors), snap.projects))
     items = [(p['id'], it) for p in data['projects'] for it in p['items']]
     data['services'], data['docker'] = services(snap, items, errors)
     state = atomic.read_json(config.AUTOPILOT_STATE)
