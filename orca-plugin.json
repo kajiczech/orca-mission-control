@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mission-control",
   "name": "Mission Control (beta)",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Your agents do the work. You make the decisions. Mission Control learns how your repos work, adjusts to your workflow and takes each issue from plan to release. Modular: swap the tracker, reviews, steps and models. Beta.",
   "engines": {
     "orca": ">=1.4.314"

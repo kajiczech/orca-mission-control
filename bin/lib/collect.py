@@ -374,7 +374,9 @@ def build_needs(data, alerts):
         steps = {it['Item']: it.get('_board_step') or it['_phase']['phase'] for p, it in project_items if p == pid}
         entries += needs.ask_entries(pid, requests, {it: t for (p, it), t in since.items() if p == pid}, steps)
     entries += needs.watchdog_entries(alerts)
-    resolved = {(pid, key) for pid, requests in by_project.items() for key in needs.resolved_ids(requests)}
+    writes = config.load().writes
+    resolved = {(pid, key) for pid, requests in by_project.items()
+                for key in needs.resolved_ids(requests) | needs.settled_write_asks(requests, writes)}
     merged = needs.merge(e for e in entries if (e['project'], e['id']) not in resolved)
     names = {p['id']: p['name'] for p in data['projects']}
     paths = {(pid, it.get('Item')): it.get('_path') for pid, it in project_items}

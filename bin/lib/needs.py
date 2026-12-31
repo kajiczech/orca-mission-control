@@ -8,6 +8,7 @@ from lib import phases, projects
 
 GATE_OF = {'SIGNOFF_OWNER': 'SIGNOFF'}  # a side state whose question a gate line answers
 ASK_BEFORE_ROW_S = 10 * 60
+WRITE_OFF = 'write-off:'  # the shim's ask about a write kind that is off: this and the kind
 KIND_ORDER = ['phase', 'deploy_failed', 'ask', 'watchdog']
 
 
@@ -82,6 +83,13 @@ def ask_entries(project_id, rows, phase_since=None, current_steps=None):
             found['independent'] = True
         out.append(found)
     return out
+
+
+def settled_write_asks(rows, writes):
+    """The ids of the shim's asks that need no answer: the kind is on. Versions to 0.1.2 wrote a hash per command, which
+    names no kind, so those are settled too."""
+    return {row['id'] for row in rows if str(row.get('id', '')).startswith(WRITE_OFF)
+            and writes.get(row['id'].removeprefix(WRITE_OFF), True)}
 
 
 def resolved_ids(rows):

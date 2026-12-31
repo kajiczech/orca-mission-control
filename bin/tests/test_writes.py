@@ -40,7 +40,7 @@ class WriteKinds(unittest.TestCase):
         asks = [json.loads(line) for line in open(os.path.join(home, 'projects', 'needs.jsonl'))]
         self.assertEqual(len(asks), 1)
         self.assertIn('merge', asks[0]['ask'])
-        shimtools.through(['gh', 'pr', 'merge', '1', '--repo', 'acme/shop'], self.fakes, dry=False, home=home)
+        shimtools.through(['gh', 'pr', 'merge', '2', '--repo', 'acme/shop'], self.fakes, dry=False, home=home)
         self.assertEqual(len(open(os.path.join(home, 'projects', 'needs.jsonl')).readlines()), 1)
 
     def test_on_kind_runs_and_logs_with_undo(self):
@@ -87,8 +87,21 @@ class WriteKinds(unittest.TestCase):
 
     def test_no_config_refuses_every_kind(self):
         home = tempfile.mkdtemp()
-        self.assertEqual(shimtools.through(['gh', 'pr', 'merge', '1'], self.fakes, dry=False, home=home).returncode, 97)
+        result = shimtools.through(['gh', 'pr', 'merge', '1'], self.fakes, dry=False, home=home)
+        self.assertEqual(result.returncode, 97)
+        self.assertIn('no config.toml', result.stderr)
+        self.assertFalse(os.path.exists(os.path.join(home, 'projects')), 'the owner gets no ask about a switch')
         shutil.rmtree(home)
+
+    def test_an_older_session_uses_the_shim_of_the_current_version(self):
+        home = home_with_writes(push=True)
+        current = os.path.join(home, 'bin', 'shim', '_shim.py')
+        os.makedirs(os.path.dirname(current))
+        with open(current, 'w') as f:
+            f.write('import sys\nprint("current", *sys.argv[1:])\n')
+        result = shimtools.through(['git', 'push', 'origin'], self.fakes, dry=False, home=home)
+        self.assertEqual(result.stdout, 'current git push origin\n')
+        self.assertEqual(shimtools.ran(self.fakes), [])
 
 
 class UndoHints(unittest.TestCase):

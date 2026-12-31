@@ -4,7 +4,6 @@
 Every call is classified (classify()): READ, or a WRITE of a kind (see config.WRITE_KINDS, or None for local
 machine work). Under MC_DRY=1 only READ runs (and a key wrapper's
 read of a keychain item that config.toml names); anything else exits 97. Each call is one line in $MC_SHIM_LOG."""
-import hashlib
 import json
 import os
 import re
@@ -21,12 +20,13 @@ GH_READ = {'pr': {'view', 'list', 'checks', 'diff', 'status'}, 'issue': {'view',
            'run': {'view', 'list'}, 'repo': {'view'}, 'label': {'list'}, 'workflow': {'list', 'view'},
            'release': {'list', 'view'}, 'auth': {'status'}}
 GIT_READ = {'log', 'show', 'rev-parse', 'cat-file', 'diff', 'status', 'merge-base', 'rev-list', 'ls-files',
-            'for-each-ref', 'ls-remote', 'check-ignore', 'symbolic-ref', 'describe', 'blame', 'shortlog'}
+            'for-each-ref', 'ls-remote', 'check-ignore', 'symbolic-ref', 'describe', 'blame', 'shortlog', 'ls-tree',
+            'show-ref', 'name-rev', 'diff-tree', 'version', 'help'}
 GIT_BRANCH_READ = {'--list', '--show-current', '-a', '-r', '-v', '-vv', '--all', '--remotes', '--no-color'}
 GIT_LOCAL = {'add', 'commit', 'checkout', 'switch', 'restore', 'reset', 'rebase', 'merge', 'cherry-pick', 'revert',
              'stash', 'tag', 'branch', 'worktree', 'fetch', 'pull', 'init', 'clone', 'rm', 'mv', 'config', 'remote',
              'clean', 'apply', 'am', 'gc', 'notes', 'update-index', 'update-ref', 'sparse-checkout', 'submodule',
-             'prune', 'reflog', 'fsck', 'maintenance'}
+             'prune', 'reflog', 'fsck', 'maintenance', 'archive', 'grep'}
 ORCA_READ_VERBS = {'list', 'show', 'read', 'worker-list', 'task-list', 'worker-read'}
 READ_HOSTS = ('https://api.linear.app/', 'https://sentry.io/')
 KEY_WRAPPERS = ('linear-gql', 'sentry-api')  # each passes the key to curl in a config on stdin (lib/keys.py)
@@ -143,6 +143,8 @@ def _gh(args):
     noun, verb = (words + ['', ''])[:2]
     if noun == 'search' or verb in GH_READ.get(noun, set()):
         return 'read', None
+    if noun == 'pr' and verb == 'checkout':
+        return 'write', None
     if noun == 'pr' and verb == 'merge':
         return 'write', 'merge'
     if noun == 'pr' and verb == 'review':
@@ -235,12 +237,22 @@ def _curl(args, body):
 
 
 def _git(args):
-    if any(a == '-c' or a.startswith('-c') for a in args[:len(args) - len(_git_args(args))]):
-        return 'write', 'push'  # a -c option can define an alias or a hook that pushes
     rest = _git_args(args)
-    verb = rest[0] if rest else ''
+    verdict, kind = _git_verb(rest)
+    # A -c setting can name a program, so the call is no pure read. What it does to the remote is still up to the verb:
+    # git ignores an alias with the name of a git command, and a program it starts meets this shim again.
+    configured = any(a.startswith('-c') for a in args[:len(args) - len(rest)])
+    return ('write', None) if configured and verdict == 'read' else (verdict, kind)
+
+
+def _git_verb(rest):
+    if not rest:
+        return 'read', None  # git --version, --help, --exec-path
+    verb = rest[0]
     flags = [a for a in rest[1:] if a.startswith('-')]
-    if verb in GIT_READ or (verb == 'worktree' and rest[1:2] == ['list']) \
+    # grep -O (--open-files-in-pager) starts a program.
+    opens = any(a.startswith('--op') or ('O' in a and not a.startswith('--')) for a in flags)
+    if verb in GIT_READ or (verb == 'grep' and not opens) or (verb == 'worktree' and rest[1:2] == ['list']) \
             or (verb == 'remote' and (rest[1:2] in (['-v'], ['get-url']) or len(rest) == 1)) \
             or (verb == 'config' and any(a.startswith('--get') or a == '--list' for a in rest)) \
             or (verb == 'branch' and all(a in GIT_BRANCH_READ for a in flags)
@@ -342,31 +354,40 @@ def reads_stdin_body(tool, args):
     return tool == 'curl' and (config_stdin or any(a in ('@-', '-d@-') or a.endswith('@-') for a in args))
 
 
-def writes_on():
-    """The [writes] table of the home's config; every kind off when the config cannot be read."""
-    from lib import config
-    try:
-        return config.load().writes
-    except config.ConfigError:
-        return {}
-
-
 def ask_owner(kind, tool, args):
-    """One needs.jsonl ask per refused command (a stable id, so a retry does not add a second ask)."""
-    from lib import config, projects
-    command = ' '.join([tool, *args])
-    ask_id = 'write-off:' + hashlib.sha1(command.encode()).hexdigest()[:10]
-    project = os.environ.get('MC_PROJECT')
-    folder = os.path.join(config.PROJECTS, project) if project and os.path.isdir(os.path.join(config.PROJECTS, project)) \
-        else config.PROJECTS
-    target = os.path.join(folder, 'needs.jsonl')
+    """One ask per write kind. The agent gets each refusal; the owner decides once, and lib/needs.py drops the ask when
+    the kind is on."""
+    from lib import config, needs, projects
+    target = os.path.join(config.PROJECTS, 'needs.jsonl')
+    ask_id = needs.WRITE_OFF + kind
     if any(row.get('id') == ask_id for row in projects.read_jsonl(target)):
         return
-    os.makedirs(folder, exist_ok=True)
+    os.makedirs(config.PROJECTS, exist_ok=True)
+    command = ' '.join([tool, *args])[:160]
     projects.append_jsonl(target, {
-        'time': time.strftime('%Y-%m-%d %H:%M'), 'item': os.environ.get('MC_ITEM'), 'id': ask_id,
-        'ask': f'The {kind} write kind is off, so `{command[:160]}` did not run. Run it yourself, or turn on '
-               f'[writes] {kind} in config.toml.'})
+        'time': time.strftime('%Y-%m-%d %H:%M'), 'item': None, 'id': ask_id,
+        'ask': f'The {kind} write kind is off, so agents cannot do this: `{command}`. '
+               f'Turn on [writes] {kind} in config.toml, or mark this resolved to keep it off.'})
+
+
+def require_kind(kind, tool, args):
+    """Refuse a write whose kind is off. A config this version cannot read allows nothing, and says so."""
+    from lib import config
+    try:
+        allowed = config.load().writes[kind]
+    except config.ConfigError as error:
+        refuse(f'unreadable config ({error})', kind, tool, args)
+    if not allowed:
+        ask_owner(kind, tool, args)
+        refuse(f'[writes] {kind} = false', kind, tool, args)
+
+
+def follow_current():
+    """Continue as the shim of the version the home runs now: a session keeps the PATH of the version that started it."""
+    from lib import config
+    current = os.path.realpath(os.path.join(config.HOME, 'bin', 'shim', '_shim.py'))
+    if os.path.isfile(current) and current != os.path.realpath(__file__):
+        proc.exec_self(current, sys.argv[1:])
 
 
 def refuse(why, kind, tool, args):
@@ -376,6 +397,7 @@ def refuse(why, kind, tool, args):
 
 
 def main():
+    follow_current()
     tool, args = sys.argv[1], sys.argv[2:]
     body = sys.stdin.read() if reads_stdin_body(tool, args) else None
     verdict, kind = classify(tool, args, body)
@@ -387,9 +409,8 @@ def main():
         verdict = 'key-read'
     if verdict == 'write' and kind == 'unknown':
         refuse('unclassified external write', kind, tool, logged)
-    if verdict == 'write' and kind and not writes_on().get(kind):
-        ask_owner(kind, tool, logged)
-        refuse(f'[writes] {kind} = false', kind, tool, logged)
+    if verdict == 'write' and kind:
+        require_kind(kind, tool, logged)
     real = real_binary(tool)
     if real is None:
         log('missing', tool, logged, kind)

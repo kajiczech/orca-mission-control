@@ -43,6 +43,11 @@ class NeedsList(unittest.TestCase):
         self.assertIsNone(needs.release_entry('P', 'promo', 1, {'state': 'released', 'url': 'u'}))
         self.assertIsNone(needs.release_entry('P', 'promo', 1, {'state': 'approval', 'url': 'u', 'run_id': 9}))
 
+    def test_an_ask_about_a_write_kind_ends_when_the_kind_is_on(self):
+        rows = [{'id': f'write-off:{name}', 'ask': 'x'} for name in ('push', 'merge', '0a1b2c3d4e')] + [{'id': 'ask:x', 'ask': 'x'}]
+        self.assertEqual(needs.settled_write_asks(rows, {'push': True, 'merge': False}),
+                         {'write-off:push', 'write-off:0a1b2c3d4e'})
+
     def test_a_gate_passed_in_this_phase_answers_the_request(self):
         def shown(verdict, at, phase='OWNER_TRY', step='OWNER_TRY', event=''):
             item = {**self.ITEM, 'Last event': event, '_phase': phases.parse(phase), '_gates': {step: {'last': verdict, 'time': at}}}
